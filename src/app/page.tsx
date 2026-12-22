@@ -1,7 +1,9 @@
 'use client'
 import React,{useEffect,useRef,useState} from 'react'
-import {Box,Sun,Moon,Layers,Boxes,TableProperties,BookOpen,CalendarDays,Search,Plus,Minus,Maximize2,Minimize2,RotateCw,Scan,Hand,Play,Pause,ChevronDown,X,Settings2,FileText,Download,HelpCircle,ClipboardList,Check,ChartNoAxesCombined,Cloud,RefreshCw,Info,ChevronRight,View,SlidersHorizontal,Map as MapIcon,PanelRightOpen} from 'lucide-react'
+import {Link2,Box,Sun,Moon,Layers,Boxes,TableProperties,BookOpen,CalendarDays,Search,Plus,Minus,Maximize2,Minimize2,RotateCw,Scan,Hand,Play,Pause,ChevronDown,X,Settings2,FileText,Download,HelpCircle,ClipboardList,Check,ChartNoAxesCombined,Cloud,RefreshCw,Info,ChevronRight,View,SlidersHorizontal,Map as MapIcon,PanelRightOpen} from 'lucide-react'
 import {Book,Entry,initial,calc,canon,vol,fmt,names,short,palette,legend,sum,pct,label,Row} from '@/lib/data'
+import {LayerPanel,Levels,UprightDetail} from './Layers'
+import {readView,viewLink,initialLayers,filterStats,objectName,factName,byId,elev,bases,uprights,type Layers as LayerState} from '@/lib/model'
 import {Scene,type Viewer} from './Scene'
 import {Dialog,EntryForm,ZoneForm,Audit,Source,Config,Guide,type Popup} from './Forms'
 import {Overview,Detail} from './Panels'
@@ -10,16 +12,33 @@ import {readBook,writeBook,STORAGE_KEY} from '../lib/storage'
 type ViewMode='month'|'done'
 type Tab='model'|'book'|'log'
 const tabList:[Tab,string,typeof Box][]=[['model','3D-модель',Box],['book','Накопительная',TableProperties],['log','Журнал',BookOpen]]
-const titles={add:'Внести объём',settings:'Параметры учёта',edit:'Карточка захватки',source:'Исходный чертёж',audit:'Сверка с листом',export:'Выгрузка данных',guide:'Как вести учёт'}
+const titles={add:'Внести объём по ФП',settings:'Параметры учёта',edit:'Карточка захватки',source:'План и источники',audit:'Сверка с листом',export:'Выгрузка данных',guide:'Работа с моделью'}
 function Tool({name,click,on=false,children}:{name:string,click:()=>void,on?:boolean,children:React.ReactNode}){return <button title={name} aria-label={name} onClick={click} className={'icon '+(on?'on':'')}>{children}</button>}
 export default function Page(){
- const [night,setNight]=useState(false)
- const [tab,setTab]=useState<Tab>('model'),[mode,setMode]=useState<ViewMode>('month'),[flat,setFlat]=useState(false),[pan,setPan]=useState(false),[full,setFull]=useState(false),[labels,setLabels]=useState(true),[texture,setTexture]=useState(true),[axes,setAxes]=useState(true),[options,setOptions]=useState(false)
+ const [night,setNight]=useState(false),[dates,setDates]=useState(false),[layers,setLayers]=useState<LayerState>(()=>readView().layers)
+ const [tab,setTab]=useState<Tab>('model'),[mode,setMode]=useState<ViewMode>('month'),[flat,setFlat]=useState(()=>readView().flat),[pan,setPan]=useState(false),[full,setFull]=useState(false),[labels,setLabels]=useState(true),[axes,setAxes]=useState(true),[options,setOptions]=useState(false)
  const [selected,select]=useState(''),[mark,highlight]=useState(-1),[step,time]=useState(-1),[playing,play]=useState(false),[search,query]=useState(''),[searching,showSearch]=useState(false)
  const [modal,popup]=useState<Popup>(''),[record,setRecord]=useState<Entry>(),[filter,setFilter]=useState(emptyFilter),[addId,entryFor]=useState(''),[toast,msg]=useState(''),[mobile,expanded]=useState(false)
  const [book,setBook]=useState<Book>(initial),[ready,readySet]=useState(false),[busy,setBusy]=useState(false),[problem,problemSet]=useState(''),[saveError,fail]=useState('')
  const version=useRef(-1),model=useRef<Viewer>(null),input=useRef<HTMLInputElement>(null),panel=useRef<HTMLElement>(null),working=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
  const s=calc(book),row=s.rows.find(z=>z.id===selected),key=canon(search),matches=s.rows.filter(z=>canon(z.alias).includes(key)||canon(z.id).includes(key)).sort((a,b)=>Number(canon(b.alias)===key)-Number(canon(a.alias)===key))
+ const {shown,nz,nc,nw}=filterStats(layers),unit=byId.get(selected)
+ const verticalMatches=key?uprights.filter(u=>canon(u.id)===key||canon(u.id).startsWith(key)&&key.length>1).slice(0,20):[]
+ useEffect(()=>{
+  const onHash=()=>{const v=readView();applyLayers(v.layers);setFlat(v.flat);setTab('model')}
+  window.addEventListener('hashchange',onHash)
+  return ()=>window.removeEventListener('hashchange',onHash)
+ },[])
+ async function copyView(){
+  const url=viewLink(layers,flat)
+  try{await navigator.clipboard.writeText(url);toastMsg('Ссылка на слои и отметку скопирована')}
+  catch{window.prompt('Скопируйте ссылку на выбранные слои',url)}
+ }
+ const share=location.protocol.startsWith('http')&&shown.length>0?<button className="shareView" onClick={copyView}><Link2/>Скопировать ссылку на вид</button>:null
+ function applyLayers(next:LayerState){
+  stop();setLayers(next);select('');expanded(false)
+  if(next===initialLayers){setMode('month');setPan(false);model.current?.home()}
+ }
  function toastMsg(text:string){msg(text);clearTimeout(timer.current);timer.current=setTimeout(()=>msg(''),3500)}
  function load(){
   if(working.current)return
@@ -31,7 +50,7 @@ export default function Page(){
  useEffect(()=>{load();const changed=(e:StorageEvent)=>{if(e.key===STORAGE_KEY)load()};window.addEventListener('storage',changed);return()=>window.removeEventListener('storage',changed)},[])
  useEffect(()=>{
   if(!playing)return
-  const t=setTimeout(()=>{if(step>=5){play(false);time(-1)}else time(step+1)},1850)
+  const t=setTimeout(()=>{if(step>=4){play(false);time(-1)}else time(step+1)},1850)
   return()=>clearTimeout(t)
  },[step,playing])
  useEffect(()=>{
@@ -45,7 +64,12 @@ export default function Page(){
  useEffect(()=>{if(panel.current)panel.current.scrollTop=0},[selected,tab])
  function stop(){play(false);time(-1);highlight(-1)}
  function choose(id:string,locate=false){
-  if(playing||step!==-1)stop()
+  if(playing||step!==-1||locate)stop()
+  if(locate&&id&&!shown.some(p=>p.id===id)){
+   const up=byId.get(id)
+   const kind=up?.type??(id.startsWith('Пандус')?1:0)
+   setLayers({...layers,show:layers.show.map((v,i)=>i===kind||v),levels:bases,variant:up&&!up.f?'both':layers.variant})
+  }
   select(id);showSearch(false);query('');setOptions(false);expanded(false)
   if(id&&full)setFull(false)
   if(locate&&id){setTab('model');setTimeout(()=>model.current?.locate(id),65)}
@@ -53,7 +77,7 @@ export default function Page(){
  function setMark(v:number){stop();highlight(v);select('');expanded(false);setOptions(false)}
  function change(t:Tab){setTab(t);choose('');stop();setFull(false);setFilter(emptyFilter)}
  function open(v:Popup){fail('');popup(v);setOptions(false);showSearch(false);play(false)
-  if(v==='add'){entryFor(tab==='model'?selected:'');setRecord(undefined)}
+  if(v==='add'){entryFor(tab==='model'&&row?row.id:'');setRecord(undefined)}
  }
  function newEntry(id?:string){open('add');entryFor(id||'')}
  function edit(e:Entry){open('add');setRecord(e)}
@@ -71,17 +95,24 @@ export default function Page(){
  }
  function doPlay(){
   if(playing){play(false);return}
-  if(step<0||step===5)time(0)
+  if(nz===0)setLayers({...layers,show:[true,true,layers.show[2],layers.show[3]]})
+  if(step<0||step===4)time(0)
   select('');setMode('month');highlight(-1);play(true)
  }
+ const more=<div className="settingsStack">
+  {[['Номера захваток',labels,setLabels],['Оси',axes,setAxes],['Даты бетонирования',dates,setDates]].map(([text,val,set])=><label key={String(text)} className="check"><input type="checkbox" checked={!!val} onChange={()=>{(set as typeof setAxes)(!val)}}/>{String(text)}</label>)}
+  <label className="check"><input type="checkbox" checked={layers.stretch} onChange={()=>setLayers({...layers,stretch:!layers.stretch})}/>Увеличить высоту ×2,45</label>
+  <label className="check"><input type="checkbox" checked={layers.spots} onChange={()=>setLayers({...layers,spots:!layers.spots,show:nz?layers.show:[true,true,layers.show[2],layers.show[3]]})}/>Подписи отметок ФП</label>
+  <button className="textBtn" onClick={()=>open('source')}><FileText/>План и источники</button>
+ </div>
  const toolbar=<div className="topTools">
   <div className="viewSwitch glass"><button className={!flat?'active':''} onClick={()=>setFlat(false)}><Box/>3D</button><button className={flat?'active':''} onClick={()=>setFlat(true)}><MapIcon/>2D</button></div>
   <div className="searchBox">
-   <div className="searchInput glass"><Search/><input placeholder="Найти захватку" ref={input} value={search} onFocus={()=>{setOptions(false);showSearch(true)}} onChange={e=>{query(e.target.value);showSearch(true)}} onKeyDown={e=>{if(e.key==='Enter'&&matches.length){choose(matches[0].id,true);input.current?.blur()}}}/>{searching?<button aria-label="Закрыть поиск" className="icon" onClick={()=>{query('');showSearch(false)}}><X/></button>:<kbd>/</kbd>}</div>
-   {searching&&<div className="results glass">{matches.length?matches.map(r=><button key={r.id} onClick={()=>choose(r.id,true)}><span><i className="swatch" style={{background:palette[r.m]}}/>{r.alias}</span><small>{vol(r.plan)}</small></button>):<p>Захватка не найдена</p>}</div>}
+   <div className="searchInput glass"><Search/><input placeholder="Захватка или код" ref={input} value={search} onFocus={()=>{setOptions(false);showSearch(true)}} onChange={e=>{query(e.target.value);showSearch(true)}} onKeyDown={e=>{if(e.key==='Enter'&&(matches.length||verticalMatches.length)){choose((matches[0]||verticalMatches[0]).id,true);input.current?.blur()}}}/>{searching?<button aria-label="Закрыть поиск" className="icon" onClick={()=>{query('');showSearch(false)}}><X/></button>:<kbd>/</kbd>}</div>
+   {searching&&<div className="results glass">{matches.length>0&&matches.map(r=><button key={r.id} onClick={()=>choose(r.id,true)}><span><i className="swatch" style={{background:palette[r.m]}}/>{r.alias}</span><small>{vol(r.plan)}</small></button>)} {verticalMatches.map(u=><button key={u.id} onClick={()=>choose(u.id,true)}>{objectName(u)}<small>{elev(u.l)}</small></button>)}{!matches.length&&!verticalMatches.length&&<p>Элемент не найден</p>}</div>}
   </div>
-  <div className="layerWrap"><div className="glass"><Tool name="Слои модели" on={options} click={()=>{showSearch(false);setOptions(!options)}}><Layers/></Tool></div>
-  {options&&<div className="layers glass"><h3>Слои модели</h3>{[['Номера захваток',labels,setLabels],['Линии чертежа',texture,setTexture],['Оси',axes,setAxes]].map(([text,val,set])=><label key={String(text)} className="check"><input type="checkbox" checked={!!val} onChange={()=>{(set as typeof setAxes)(!val)}}/>{String(text)}</label>)}<button className="textBtn" onClick={()=>open('source')}><FileText/>Исходный лист</button></div>}</div>
+  <div className="layerWrap"><button aria-label="Слои модели" aria-expanded={options} className={'layerButton glass '+(options?'active':'')} onClick={()=>{showSearch(false);setOptions(!options)}}><Layers/>Слои<ChevronDown/></button>
+  {options&&<div className="layerPop glass"><LayerPanel l={layers} set={applyLayers} close={()=>setOptions(false)} more={more} share={share} open={()=>open('guide')}/></div>}</div>
   <div className="modes glass"><button className={mode==='month'?'active':''} onClick={()=>{stop();setMode('month')}}>По месяцам</button><button className={mode==='done'?'active':''} onClick={()=>{stop();setMode('done')}}>Готовность</button></div>
  </div>
  const controls=<div className="camTools">
@@ -94,17 +125,17 @@ export default function Page(){
  {mode==='month'?<div className="timeBox glass">
  <button className="play" title={playing?'Пауза':'Воспроизвести план по месяцам'} aria-label={playing?'Пауза':'Воспроизвести план по месяцам'} onClick={doPlay}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>
  <button className={'timeAll '+(step===-1&&mark===-1?'active':'')} onClick={()=>setMark(-1)}>Все</button>
- {short.slice(0,6).map((text,i)=>{
+ {short.map((text,i)=>{
  const active=(step>=0?i<=step:i===mark)
- return <button key={i} title={names[i]} onClick={()=>setMark(i===mark?-1:i)} className={'time '+(active?'active':'')}><i style={{background:palette[i]}}/>{text}{i!==0&&<small> ’{i<3?'26':'27'}</small>}</button>})}
+ return <button key={i} title={names[i]} onClick={()=>setMark(i===mark?-1:i)} className={'time '+(active?'active':'')}><i style={{background:palette[i]}}/>{text}{i!==0&&<small> ’{i<2?'26':'27'}</small>}</button>})}
  </div>:<div className="statusBox glass">{['Без записей','В работе','Готово','Сверх плана','Нет объёма'].map((t,i)=><button key={i} className={mark===i?'active':''} onClick={()=>setMark(mark===i?-1:i)}><i className="swatch" style={{background:['#BCC8DA','#FFB543','#3BCCA1','#FB7F6C','#8E92BA'][i]}}/>{t}</button>)}</div>}
  </div>
  return <main className={(full?'expanded ':'')+(night?'night':'')}>
  <header>
- <div className="brand"><img src={import.meta.env.BASE_URL+'favicon.svg'} width="38" height="40" alt=""/><div><h1>Фундаментная плита</h1><p>Оси А–С / 1–13 <span>·</span> 73 захватки</p></div></div>
+ <div className="brand"><img src={import.meta.env.BASE_URL+'favicon.svg'} width="38" height="40" alt=""/><div><h1>НЦ «Россия»</h1><p>Подземная часть · 21.12.2026</p></div></div>
  <nav>{tabList.map(([v,t,Icon])=><button key={v} className={tab===v?'active':''} onClick={()=>change(v)}><Icon/>{t}</button>)}</nav>
  <div className="headerTools">
- <Tool name="Как вести учёт" click={()=>open('guide')}><HelpCircle/></Tool>
+ <Tool name="Как читать модель" click={()=>open('guide')}><HelpCircle/></Tool>
  <Tool name="Скачать и распечатать" click={()=>open('export')}><Download/></Tool>
  <button className="primary" onClick={()=>open('add')}><Plus/><span>Внести объём</span><em>Объём</em></button>
  </div>
@@ -114,15 +145,17 @@ export default function Page(){
  <section className="stage" onPointerDown={e=>{if(!(e.target as Element).closest('.searchBox,.layerWrap')){showSearch(false);setOptions(false)}}}>
  {toolbar}
  <div className="canvasWrap">
- <Scene ref={model} rows={s.rows} selected={selected} mode={mode} mark={mark} step={step} flat={flat} labels={labels} texture={texture} axes={axes} night={night} pan={pan} onPick={choose}/>
+ <Scene ref={model} rows={s.rows} selected={selected} mode={mode} mark={mark} step={step} flat={flat} labels={labels} axes={axes} dates={dates} layers={layers} items={shown} night={night} pan={pan} onPick={choose}/>
  </div>
  {controls}
- <div className="stageCaption"><button onClick={()=>open('guide')}><Info/>Условная 3D-схема</button><span>−14,250 / −9,000</span></div>
- {timeline}
+ {!shown.length&&<div className="emptyStage glass"><Layers/><b>Нет видимых конструкций</b><span>Измените отметку или состав слоёв.</span><button className="primary" onClick={()=>applyLayers(initialLayers)}>Показать всё</button></div>}
+ <div className="stageCaption"><button onClick={()=>open('guide')}><Info/>Схема {flat?'2D':layers.stretch?'3D · Z ×2,45':'3D · Z ×1'}</button>
+ <span className={layers.levels.length!==3||layers.variant!=='actual'?'currentFilter':''}>{layers.levels.length===3?'Все отметки':elev(layers.levels[0])+' м'} · {layers.variant==='actual'?'Факт 21.12':layers.variant==='plan'?'По плану':'План и факт'}</span></div>
+ {nz>0?timeline:<div className="timeline"><div className="onlyLegend glass">{nc>0&&<b><i className="swatch" style={{background:'#ec623f'}}/>Опоры · {nc}</b>}{nw>0&&<b><i className="swatch" style={{background:'#0087ba'}}/>Участки стен · {nw}</b>}<button className="textBtn" onClick={()=>applyLayers(initialLayers)}>Все слои</button></div></div>}
  </section>
- {!full&&<><button className="mobileToggle" onClick={()=>expanded(!mobile)}><span>{row?label(row.alias):'Сводка по объекту'}<b>{vol(row?row.fact:s.fact)} · {pct(row?row.fraction:s.fraction)}</b></span><ChevronDown/></button>
- <aside ref={panel} className={row?'detail':''}>
- {row?<Detail z={row} b={book} close={()=>choose('')} open={open} locate={()=>{model.current?.locate(row.id);expanded(false)}} edit={edit} showLog={()=>{change('log');setFilter({...emptyFilter,q:row.alias,exact:row.id})}}/>:<Overview s={s} b={book} mark={mark} mode={mode} highlight={v=>{setMark(v);expanded(false)}} open={open} view={group=>{change('book');setFilter({...emptyFilter,group})}}/>}
+ {!full&&<><button className="mobileToggle" onClick={()=>expanded(!mobile)}><span>{row?label(row.alias):unit?objectName(unit):'Слои и сводка'}<b>{unit?elev(unit.l)+' · '+factName(unit):row?(row.plan?vol(row.fact)+' · '+pct(row.fraction):'Сверить объём'):nz+' захв. · '+nc+' опор · '+nw+' уч. стен'}</b></span><ChevronDown/></button>
+ <aside ref={panel} className={row||unit?'detail':''}>
+ {unit?<UprightDetail u={unit} close={()=>choose('')} go={id=>choose(id,true)} locate={()=>{model.current?.locate(unit.id);expanded(false)}} source={()=>open('source')}/>:row?<Detail z={row} b={book} close={()=>choose('')} open={open} locate={()=>{model.current?.locate(row.id);expanded(false)}} edit={edit} showLog={()=>{change('log');setFilter({...emptyFilter,q:row.alias,exact:row.id})}}/>:<><LayerPanel l={layers} set={applyLayers} share={share} open={()=>open('guide')}/><Overview s={s} b={book} mark={mark} mode={mode} highlight={v=>{setMark(v);expanded(false)}} open={open} view={group=>{change('book');setFilter({...emptyFilter,group})}}/></>}
  </aside></>}
  </div>:<Reports tab={tab} b={book} f={filter} set={setFilter} choose={id=>{setTab('model');choose(id,true);setFilter(emptyFilter)}} add={newEntry} edit={edit} exp={()=>open('export')}/>}
  {modal&&<Dialog title={modal==='add'&&record?'Изменить запись':titles[modal]} close={()=>{if(!busy)popup('')}} wide={modal==='source'}>

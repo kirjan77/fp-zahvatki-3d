@@ -1,162 +1,201 @@
-'use client'
 import React,{useEffect,useRef,useState,forwardRef,useImperativeHandle} from 'react'
-import {Row,palette,statusPalette,vol,names,pct,statusNames} from '@/lib/data'
+import {Row,vol,names,pct,statusNames,label} from '@/lib/data'
+import {milestones} from '@/lib/milestones'
+import {Piece,Layers,axis,elev,heightText,gridRef,objectName,factName,paletteFor,tints,byId,visibleMarks} from '@/lib/model'
+import {View,Solid,geometry,project,gpu,path,paintSoftware,matrix,V} from '@/lib/solid'
 
-type Params={rows:Row[],selected:string,mode:'month'|'done',mark:number,step:number,flat:boolean,labels:boolean,texture:boolean,axes:boolean,night:boolean,pan:boolean,onPick:(id:string)=>void,onHover?:(id:string)=>void}
+type Params={rows:Row[],selected:string,mode:'month'|'done',mark:number,step:number,flat:boolean,labels:boolean,axes:boolean,dates:boolean,layers:Layers,items:Piece[],night:boolean,pan:boolean,onPick:(id:string)=>void}
 export type Viewer={zoom:(factor:number)=>void,home:()=>void,turn:()=>void,locate:(id:string)=>void}
 const clamp=(v:number,lo:number,hi:number)=>Math.min(Math.max(v,lo),hi)
 const rad=Math.PI/180
-type V=[number,number]
 type Cam={angle:number,tilt:number,k:number,dx:number,dy:number}
-function shade(hex:string,mul:number,white=0){
- const n=parseInt(hex.slice(1),16)
- return 'rgb('+[16,8,0].map(i=>clamp(Math.round(((n>>i)&255)*mul*(1-white)+255*white),0,255)).join(',')+')'
+function surfaces(p:Params){
+ const rows=new Map(p.rows.map(z=>[z.id,z]))
+ return p.items.map(t=>{
+  const r=rows.get(t.z[0])!,selected=p.selected===t.id
+  const idx=p.mode==='month'?r.m:r.status
+  const quiet=t.type<2&&(p.step>=0?r.m>p.step:p.mark>=0&&p.mark!==idx)
+  let fill=t.type<2?(quiet?(p.night?'#475974':'#d6e0ed'):paletteFor(r,p.mode)):tints[t.type]
+  if(t.type>=2&&p.layers.variant==='both'&&!t.f)fill=p.night?'#7488a4':'#a1afc5'
+  if(t.type===2&&t.f===2&&p.layers.variant!=='plan')fill='#ffb211'
+  if(selected)fill='#355ffc'
+  return {p:t,selected,quiet,fill,...geometry(t,p.layers.stretch)}
+ })
 }
-type Hit={id:string,path:Path2D,bounds?:number[]}
-const axisX=[59.6,102.9,159.55,216.25,272.95,329.65,386.35,443.05,499.75,556.45,613.15,667,725.95]
-const axisY=[1110.1,1025.1,940.1,855.1,798.4,770.1,685.2,600.3,515.5,430.45,345.65,260.7,175.65,135.3,102]
-const letters='АБВГДЕЖИКЛМНПРС'
-const paths=new Map<string,Path2D>()
-function draw(canvas:HTMLCanvasElement,W:number,H:number,D:number,cam:Cam,p:Params,hover:string,texture:HTMLImageElement,frame:number,lift:Record<string,number>){
- const c=canvas.getContext('2d')!,hits:Hit[]=[]
+function draw(canvas:HTMLCanvasElement,W:number,H:number,D:number,cam:Cam,p:Params,hover:string,items:Solid[],graphics:ReturnType<typeof gpu>){
+ const c=canvas.getContext('2d')!
  c.setTransform(D,0,0,D,0,0);c.clearRect(0,0,W,H)
- const small=W<600,a=cam.angle*rad, sin=Math.sin(a),cos=Math.cos(a),flat=p.flat,sq=Math.sin(cam.tilt*rad),zz=flat?0:Math.cos(cam.tilt*rad)
- const raw=(x:number,y:number):V=>[(x-415)*cos-(y-591)*sin,((x-415)*sin+(y-591)*cos)*sq]
+ c.lineJoin='round';c.lineCap='round'
+ const small=W<600,a=cam.angle*rad,sin=Math.sin(a),cos=Math.cos(a),flat=p.flat,sq=flat?1:Math.sin(cam.tilt*rad),zz=flat?0:Math.cos(cam.tilt*rad)
  let minx=Infinity,maxx=-Infinity,miny=Infinity,maxy=-Infinity
- for(const r of p.rows) for(const [x,y] of r.p){
-   const [u,v]=raw(x,y)
-   minx=Math.min(minx,u);maxx=Math.max(maxx,u);miny=Math.min(miny,v-(r.hi*21+28)*zz);maxy=Math.max(maxy,v)
+ let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity
+ for(const {p:{rings},top,base} of items)for(const [x,y] of rings[0]){
+  const u=x*cos-y*sin,v=(x*sin+y*cos)*sq
+  xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y)
+  minx=Math.min(minx,u);maxx=Math.max(maxx,u);miny=Math.min(miny,v-top*zz);maxy=Math.max(maxy,v-base*zz)
  }
- const pad=small?19:57,ay=small?23:34
- const k=Math.max(.08,Math.min((W-2*pad)/(maxx-minx),(H-2*ay)/(maxy-miny)))*cam.k
- const ox=W/2-(maxx+minx)/2*k+cam.dx-(small?0:13),oy=H/2-(maxy+miny)/2*k+cam.dy
- const project=(x:number,y:number,z=0):V=>{const [u,v]=raw(x,y);return [ox+u*k,oy+(v-z*zz)*k]}
- const transform=(height:number)=>{const [x,y]=project(0,0,height);return new DOMMatrix([cos*k,sin*k*sq,-sin*k,cos*k*sq,x,y])}
- const line=(u:V,v:V)=>{c.moveTo(...u);c.lineTo(...v)}
- const plot=(points:number[][])=>{const path=new Path2D();points.forEach(([x,y],i)=>i?path.lineTo(x,y):path.moveTo(x,y));path.closePath();return path}
- const circ=(x:number,y:number,r:number)=>{c.beginPath();c.arc(x,y,r,0,2*Math.PI)}
- const grad=(x1:number,y1:number,x2:number,y2:number,a:string,b:string)=>{const g=c.createLinearGradient(x1,y1,x2,y2);g.addColorStop(0,a);g.addColorStop(1,b);return g}
- // A world-space drawing grid stays registered to the vertices as the camera moves.
- c.lineWidth=.85;c.beginPath()
- const spacing=k>.95?24: k<.44?72:42
- for(let i=-1e2;i<=1e2;i++){
-  const q=i*spacing;line(project(q,-4500),project(q,5000));line(project(-4500,q),project(5000,q))
+ const pad=small?19:44,right=small?0:38,ay=small?21:30
+ const k=Math.max(.02,Math.min(7,(W-2*pad-right)/Math.max(1,maxx-minx),(H-2*ay)/Math.max(1,maxy-miny)))*cam.k
+ const ox=(W-right)/2-(maxx+minx)/2*k+cam.dx,oy=H/2-(maxy+miny)/2*k+cam.dy
+ const v:View={k,ox,oy,sin,cos,sq,zz,w:W,h:H}
+ const pos=(x:number,y:number,z=0)=>project(v,x,y,z)
+ const line=(u:V,t:V)=>{c.moveTo(...u);c.lineTo(...t)}
+ const center=(q:Solid)=>pos(q.p.a[0],q.p.a[1],(q.top+q.base)/2)
+ const labelHits:{x:number,y:number,w:number,h:number,id:string}[]=[]
+ const hasBase=items.some(j=>j.p.type<2)
+ const lowest=Math.min(...items.map(q=>q.base))
+ const floor=flat?0:lowest-1
+ const step=k>2.8?7.07:k>1.3?14.14:k>.65?28.28:56.56
+ c.lineWidth=.68;c.beginPath()
+ for(let n=-Math.ceil(2200/step);n<=Math.ceil(2200/step);n++){
+  const t=n*step
+  line(pos(axis.x[0]+t,-4000,floor),pos(axis.x[0]+t,4700,floor))
+  line(pos(-4000,axis.y[0]+t,floor),pos(4700,axis.y[0]+t,floor))
  }
- c.strokeStyle=p.night?'rgba(130,171,226,.14)':'rgba(99,129,161,.12)';c.stroke()
- c.beginPath()
- for(let i=-20;i<=20;i++){const q=i*spacing*5;line(project(q,-4500),project(q,5000));line(project(-4500,q),project(5000,q))}
- c.strokeStyle=p.night?'rgba(126,161,216,.18)':'rgba(97,129,170,.10)';c.stroke()
- const items=p.rows.map(r=>{
-   const focus=p.selected===r.id,over=hover===r.id,idx=p.mode==='month'?r.m:r.status
-   const passive=(p.step>=0?(r.m>p.step||r.m===6):p.mark>=0&&p.mark!==idx)&&!focus
-   const color=passive?(p.night?'#53698C':'#D9E1ED'):(p.mode==='month'?palette:statusPalette)[idx]
-   const rising=lift[r.id]??1
-   const level=flat?0:((r.hi?21:0)+(focus?28:over?8:0))
-   const t=flat?0:(passive?3:25)
-   const top=(passive?3:level+t)*rising*frame
-   const bottom=passive?0:Math.max(0,level*rising*frame-9)
-   let local=paths.get(r.id);if(!local){local=plot(r.p);paths.set(r.id,local)}
-   const path=new Path2D();path.addPath(local,transform(top))
-   const [x,y]=project(r.a[0],r.a[1],top)
-   return {r,focus,over,passive,color,top,bottom,path,x,y,depth:raw(r.a[0],r.a[1])[1]}
- }).sort((a,b)=>a.top-b.top||a.depth-b.depth)
- c.lineJoin='round'
+ c.strokeStyle=p.night?'#8497bf27':'#7491b424';c.stroke()
  if(!flat){
-  const blob=new Path2D()
-  p.rows.forEach(r=>blob.addPath(paths.get(r.id)!,transform(-4)))
-  c.save();c.shadowColor=p.night?'rgba(45,180,255,.52)':'rgba(31,59,101,.36)';c.shadowBlur=22*D;c.shadowOffsetX=4*D;c.shadowOffsetY=11*D;c.fillStyle=p.night?'#32527d':'#A2B0C7';c.fill(blob)
-  c.shadowBlur=6*D;c.shadowOffsetY=4*D;c.shadowColor='rgba(30,53,91,.38)';c.fill(blob);c.restore()
+  const area=new Path2D()
+  for(const {p:t,base} of items)if(t.type<2||!hasBase)area.addPath(path(t),matrix(v,base))
+  c.save();c.shadowColor=p.night?'#010b20ed':'#31456940';c.shadowBlur=15*D;c.shadowOffsetY=8*D
+  c.fillStyle=p.night?'#152942':'#647b9c50';c.fill(area);c.restore()
  }
- // Draw vertical faces before the top surfaces at each level, to keep concave pour boundaries visible.
- const heights=[...new Set(items.map(o=>o.top))]
- for(const h of heights){
-  const group=items.filter(o=>o.top===h)
-  if(!flat){
-   for(const {r,top,bottom,color,focus,passive} of group){
-    if(focus){c.save();c.shadowColor='#1829568c';c.shadowBlur=18*D;c.shadowOffsetY=5*D;c.fillStyle='#354c6d88';const foot=new Path2D();foot.addPath(paths.get(r.id)!,transform(bottom-12));c.fill(foot);c.restore()}
-    const edges=r.p.map(([x,y],i)=>{
-     const [u,v]=r.p[(i+1)%r.p.length],p1=project(x,y,top),p2=project(u,v,top)
-     const face=plot([p1,p2,project(u,v,bottom),project(x,y,bottom)])
-     const slope=(p2[1]-p1[1])/(p2[0]-p1[0]||.01)
-     return {face,p1,p2,slope}
-    }).sort((a,b)=>a.p1[1]+a.p2[1]-b.p1[1]-b.p2[1])
-    for(const {face,p1,p2,slope} of edges){
-     const shadeAmt=passive?.92:(slope>0?.61:.79)
-     const x=(p1[0]+p2[0])/2,y=(p1[1]+p2[1])/2
-     c.fillStyle=grad(x,y,x,y+Math.max(2,(top-bottom)*zz*k),shade(color,shadeAmt+.035),shade(color,shadeAmt-.08))
-     c.fill(face);c.strokeStyle=shade(color,shadeAmt-.11);c.lineWidth=.6;c.stroke(face)
-     if(!passive)hits.push({id:r.id,path:face})
-    }
-   }
-  }
-  for(const item of group){
-   const {r,path,color,passive,focus,over,x,y,top}=item
-   c.fillStyle=grad(x-60*k,y-55*k,x+45*k,y+60*k,shade(color,1,passive?.56:focus?.37:over?.48:.23),shade(color,1,passive?.25:.015));c.fill(path)
-   c.strokeStyle=shade(color,.64);c.lineWidth=clamp(2*k,1.15,3.8);c.stroke(path)
-   c.save();c.clip(path)
-   c.strokeStyle=passive?'#ffffffb0':'#ffffffdf';c.lineWidth=clamp(4.5*k,2.1,6.2);c.stroke(path)
-   if(r.m===6&&p.mode==='month'&&!passive){
-    c.strokeStyle='#5363804a';c.lineWidth=2;c.beginPath()
-    for(let i=-H;i<W;i+=9)line([i,0],[i+H,H]);c.stroke()
-   }
-   if(p.texture&&!passive&&texture.naturalWidth){
-    c.save();const m=transform(top);c.transform(m.a,m.b,m.c,m.d,m.e,m.f)
-    c.globalCompositeOperation='multiply';c.globalAlpha=clamp(.29+.085*k,.30,.55);c.drawImage(texture,0,0,842,1191);c.restore()
-   }
-   if(p.mode==='done'&&r.status===1&&!passive){
-    const ys=r.p.map(a=>a[1]),end=Math.max(...ys),start=Math.min(...ys)
-    c.save();const m=transform(top);c.transform(m.a,m.b,m.c,m.d,m.e,m.f);c.fillStyle='#26c291cc';c.fillRect(0,end-(end-start)*r.fraction,900,end);c.restore()
-   }
-   c.restore()
-   if(focus||over){
-    c.strokeStyle='#fff';c.lineWidth=focus?5:3;c.stroke(path)
-    c.strokeStyle=focus?'#244BF4':'#14294b';c.lineWidth=focus?2.7:1.75;c.stroke(path)
-   }
-   hits.push({id:r.id,path})
-  }
- }
+ const ticks:{point:V,t:string}[]=[]
  if(p.axes){
-  const step=Math.max(1,Math.ceil(24/(Math.min(1,sq+.28)*k*60)))
-  const taken:V[]=[]
-  const axis=(v:V,t:string)=>{
-   const [x,y]=v
-   if(x<11||x>W-11||y<12||y>H-12||taken.some(([u,v])=>Math.hypot(u-x,v-y)<(small?17:21)))return
-   taken.push([x,y])
-   circ(x,y,small?8:10);c.fillStyle='#f9fbfeeb';c.fill();c.strokeStyle='#9facbe';c.lineWidth=.85;c.stroke()
-   c.fillStyle='#5e7189';c.font=(small?'10':'11')+'px Inter, Arial';c.textAlign='center';c.textBaseline='middle';c.fillText(t,x,y+.5)
+  const xs=axis.x,ys=axis.y
+  c.save();c.lineWidth=.9;c.strokeStyle=p.night?'#b4d7fb65':'#7186a467';c.beginPath();c.setLineDash([6,5])
+  const tick=(x:number,y:number,nx:number,ny:number,t:string)=>{
+   const [u,j]=pos(x,y,floor),f=(small?15:23)/Math.hypot(nx,ny)
+   const end:V=[u+nx*f,j+ny*f];line([u,j],end);ticks.push({point:end,t})
   }
-  c.save();c.setLineDash([3,5]);c.lineWidth=.9;c.strokeStyle='#8799b097';c.beginPath()
-  const centers:Array<[V,string]>=[]
-  function leader(x:number,y:number,nx:number,ny:number,z:number,name:string){
-   const [u,v]=project(x,y,z),dist=(small?18:27)/Math.hypot(nx,ny)
-   const end:V=[u+nx*dist,v+ny*dist]
-   line([u,v],end);centers.push([end,name])
+  xs.forEach((x,i)=>{
+   if(x<xmin-8||x>xmax+8)return
+   line(pos(x,ymin-6,floor),pos(x,ymax+6,floor))
+   const flip=cos<-.12?-1:1
+   tick(x,flip>0?ymax:ymin,-sin*flip,cos*sq*flip,String(i+1))
+  })
+  ys.forEach((y,i)=>{
+   if(y<ymin-8||y>ymax+8)return
+   line(pos(xmin-5,y,floor),pos(xmax+5,y,floor))
+   const flip=sin<-.15?1:-1
+   tick(flip<0?xmin:xmax,y,cos*flip,sin*sq*flip,axis.letters[i])
+  })
+  c.stroke();c.restore()
+ }
+ if(flat||!graphics?.paint(c,v,items,D))paintSoftware(c,v,items,flat)
+ // Projecting the bounding boxes is inexpensive and keeps small elements selectable by touch.
+ const boxes=items.map(q=>{
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,d=0
+  for(const [x,y] of q.p.rings[0]){
+   const [u,j]=pos(x,y,q.top)
+   x0=Math.min(x0,u);x1=Math.max(x1,u);y0=Math.min(y0,j);y1=Math.max(y1,j+(q.top-q.base)*zz*k)
   }
-  axisX.forEach((v,i)=>{if(i%step===0||i===12)leader(v,1110,-sin*sq,cos,cos<0?46:0,String(i+1))})
-  axisY.forEach((v,i)=>{if(i%step===0||i===14)leader(59,v,-cos*sq,-sin,sin>0?46:0,letters[i])})
-  c.stroke();c.setLineDash([])
-  centers.forEach(([pos,id])=>axis(pos,id))
+  d=(q.p.a[0]*sin+q.p.a[1]*cos)*zz+q.top*sq
+  return {q,x0,x1,y0,y1,d}
+ }).filter(t=>t.x1>=-10&&t.x0<W+10&&t.y1>=-10&&t.y0<H+10)
+ const projected=(q:Solid)=>{
+  const t=new Path2D()
+  t.addPath(path(q.p),matrix(v,q.top));return t
+ }
+ for(const {q,x0,y0,x1,y1} of boxes){
+  const focused=q.selected||hover===q.p.id
+  if(q.p.type===2&&k<1.5&&x1-x0<3.8){
+   c.beginPath();line([(x0+x1)/2,y0],[(x0+x1)/2,y1])
+   c.lineWidth=flat?2.5:Math.max(1.65,x1-x0)
+   c.strokeStyle=q.fill;c.stroke()
+  }
+  if(!focused)continue
+  if(q.p.type<2){
+   c.strokeStyle=q.selected?'#1e41b0':'#123c65';c.lineWidth=q.selected?2.8:1.9
+   c.stroke(projected(q))
+  }else{
+   const [x,y]=center(q)
+   c.beginPath();c.arc(x,y,Math.max(9,Math.min(22,(x1-x0)*.7+4)),0,2*Math.PI)
+   c.strokeStyle='#fff';c.lineWidth=4;c.stroke()
+   c.strokeStyle='#244ff0';c.lineWidth=2;c.stroke()
+  }
+ }
+ const taken:number[][]=[]
+ const free=(x:number,y:number,w:number,h:number)=>!taken.some(([u,j,tw,th])=>Math.abs(u-x)<(tw+w)/2+1&&Math.abs(j-y)<(th+h)/2+1)
+ c.textBaseline='middle';c.textAlign='center'
+ for(const {point:[x,y],t} of ticks){
+  const r=small?7:9
+  if(x<=r||x>=W-r||y<=r||y>=H-r||!free(x,y,2*r,2*r))continue
+  taken.push([x,y,2*r,2*r])
+  c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=p.night?'#253c59':'#f8fcff';c.fill()
+  c.strokeStyle='#8c9fb9';c.lineWidth=.85;c.stroke()
+  c.fillStyle=p.night?'#e7f2ff':'#435b78';c.font=(small?'9':'10.5')+'px Inter, Arial';c.fillText(t,x,y+.5)
+ }
+ function tag(x:number,y:number,text:string,bg:string,fg:string,size:number,id='',force=false){
+  c.font='700 '+size+'px Inter,Arial'
+  const w=c.measureText(text).width+8,h=size+5
+  if(x<0||x>W||y<0||y>H||(!force&&!free(x,y,w,h)))return false
+  taken.push([x,y,w,h])
+  if(bg){
+   c.beginPath();c.roundRect(x-w/2,y-h/2,w,h,4)
+   c.fillStyle=bg;c.fill()
+  }else{
+   c.strokeStyle='rgba(255,255,255,.82)';c.lineWidth=2.9;c.strokeText(text,x,y+.5)
+  }
+  c.fillStyle=fg;c.fillText(text,x,y+.5)
+  if(id)labelHits.push({id,x,y,w,h})
+  return true
+ }
+ const rowBy=new Map(p.rows.map(r=>[r.id,r]))
+ const once=new Set<string>()
+ const tops=items.filter(q=>q.p.type<2)
+ if(p.layers.spots){
+  c.save();c.resetTransform()
+  for(const s of visibleMarks(p.items)){
+   const part=tops.find(q=>q.p.id===s.z&&c.isPointInPath(path(q.p),s.a[0],s.a[1]))
+   if(!part)continue
+   const [x,y]=pos(s.a[0],s.a[1],part.top)
+   tag(x,y,heightText(s.e),'#16355cea','white',small?9:11,s.z)
+  }
   c.restore()
  }
- // Prioritise the selected identifier and declutter small screens. All polygons remain selectable.
- const busy:number[][]=[]
- for(const {r,focus,over,x,y,passive} of items.slice().sort((a,b)=>Number(b.focus)-Number(a.focus)||Number(b.over)-Number(a.over)||Number(a.passive)-Number(b.passive)||(b.r.plan||0)-(a.r.plan||0))){
-  if((!p.labels||passive)&&!focus&&!over)continue
-  if(x<-30||x>W+30||y<-12||y>H+12)continue
-  let text=r.alias.replace('Пандус ','П')
-  if(text.length>10)text=text.slice(0,9)+'…'
-  const size=focus?14:clamp(k*15.3,small?10.5:11.5,16)
-  c.font='700 '+size+'px Inter, Arial';c.textAlign='center';c.textBaseline='middle'
-  const tw=c.measureText(text).width+8,th=size+5
-  if(!focus&&!over&&busy.some(([bx,by,bw,bh])=>Math.abs(x-bx)<(tw+bw)*.5&&Math.abs(y-by)<(th+bh)*.5))continue
-  busy.push([x,y,tw,th])
-  if(focus||over){c.fillStyle=focus?'#244BF4':'#152641';c.beginPath();c.roundRect(x-tw/2-3,y-th/2-1,tw+6,th+2,5);c.fill()}
-  else {c.strokeStyle='rgba(255,255,255,.55)';c.lineWidth=2.2;c.strokeText(text,x,y+.5)}
-  c.fillStyle=focus||over?'white':'#152941';c.fillText(text,x,y+.5)
-  hits.push({id:r.id,path:new Path2D(),bounds:[x,y,tw,th]})
+ for(const q of tops.slice().sort((a,b)=>+b.selected-+a.selected||+(b.p.id===hover)-+(a.p.id===hover)||+a.quiet-+b.quiet)){
+  const id=q.p.id,r=rowBy.get(id)!
+  const focus=q.selected||id===hover
+  if(once.has(id)||(!focus&&(!p.labels||q.quiet||p.layers.spots)))continue
+  const [x,y]=pos(q.p.a[0],q.p.a[1],q.top)
+  const text=r.alias.replace('Пандус ','П')
+  const ok=tag(x,y,text.length>12?text.slice(0,11)+'…':text,focus?'#203f99':'',focus?'white':'#152b46',focus?14:clamp(k*14,small?10:11.5,16),id,focus)
+  if(ok)once.add(id)
+  if(ok&&p.dates&&p.step<0&&milestones[id]&&id!=='36/1')tag(x,y-20,milestones[id].short,'#935414','#fff',10.5,id)
  }
- return {hits,project,k}
+ function pick(x:number,y:number,touch=false){
+  const allowance=touch?6:2
+  c.save();c.resetTransform()
+  try{
+   const labelHit=labelHits.find(t=>Math.abs(t.x-x)<=t.w/2&&Math.abs(t.y-y)<=t.h/2)
+   let best='',depth=-Infinity
+   for(const {q,x0,y0,x1,y1,d} of boxes){
+    if(x<x0-allowance||x>x1+allowance||y<y0-allowance||y>y1+allowance)continue
+    if(q.p.type===2&&x1-x0<12&&q.p.rings[0].length<=21){
+     if(d+3000>depth){depth=d+3000;best=q.p.id}
+     continue
+    }
+    const t=projected(q)
+    c.lineWidth=(q.p.type>1?2*allowance+1:1)
+    let hit=c.isPointInPath(t,x,y,'evenodd')||c.isPointInStroke(t,x,y)
+    if(!hit&&!flat){
+     const down=(q.top-q.base)*zz*k
+     for(const ring of q.p.rings)for(let i=0;i<ring.length&&!hit;i++){
+      const [x1,y1]=pos(ring[i][0],ring[i][1],q.top),next=ring[(i+1)%ring.length],[x2,y2]=pos(next[0],next[1],q.top)
+      if(x<Math.min(x1,x2)||x>Math.max(x1,x2)||x1===x2)continue
+      const yy=y1+(x-x1)*(y2-y1)/(x2-x1)
+      if(y>=yy&&y<=yy+down)hit=true
+     }
+    }
+    const near=(q.p.type>=2?3000:0)+q.top
+    if(hit&&near>=depth){best=q.p.id;depth=near}
+   }
+   return labelHit?.id||best
+  }finally{c.restore()}
+ }
+ return {pick,center,k,items}
 }
+
 export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
  const el=useRef<HTMLCanvasElement>(null),latest=useRef(props)
  latest.current=props
@@ -164,29 +203,28 @@ export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
  const [tip,setTip]=useState<{x:number,y:number,id:string}|null>(null)
  useImperativeHandle(ref,()=>({zoom:f=>controls.current?.zoom(f),turn:()=>controls.current?.turn(),home:()=>controls.current?.home(),locate:id=>controls.current?.locate(id)}))
  useEffect(()=>{
-  const canvas=el.current!,ctx=canvas.getContext('2d')!,tex=new Image()
+  const canvas=el.current!
+  let graphics:ReturnType<typeof gpu>
+  try{graphics=gpu()}catch{}
   let w=0,h=0,D=1,raf=0,hover='',flat=latest.current.flat
   const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
-  let scene:ReturnType<typeof draw>|undefined,enter=performance.now(),anim=0
-  const home=():Cam=>({angle:flat?0:(w/h<.96?13:59),tilt:flat?90:(w/h<.96?56:39),k:1,dx:0,dy:0})
-  let cam=home(),lastStep=-1
-  const lift:Record<string,number>={}
+  let scene:ReturnType<typeof draw>|undefined,anim=0,last='',oldSet='',dead=false,mesh:Solid[]=[]
+  const home=():Cam=>({angle:flat?0:(w/h<.96?12:64),tilt:flat?90:(w/h<.96?57:37),k:1,dx:0,dy:0})
+  let cam=home()
   function paint(){
    raf=0
-   if(h<=0||w<=0)return
-   if(flat!==latest.current.flat){flat=latest.current.flat;cam=home()}
-   const step=latest.current.step
-   if(step!==lastStep){
-    if(step>=0&&!reduce)latest.current.rows.forEach(z=>{if(z.m===step)lift[z.id]=0})
-    lastStep=step
+   if(h<=0||w<=0||dead)return
+   const p=latest.current
+   const key=JSON.stringify([p.layers.show,p.layers.levels,p.layers.variant])
+   if(flat!==p.flat||oldSet!==key){
+    flat=p.flat;cam=home();oldSet=key;hover='';setTip(null);cancelAnimationFrame(anim)
    }
-   const progress=reduce?1:clamp((performance.now()-enter)/620,0,1)
-   let motion=false
-   Object.keys(lift).forEach(id=>{lift[id]+=(1-lift[id])*.15;if(lift[id]>.995)delete lift[id];else motion=true})
-   scene=draw(canvas,w,h,D,cam,latest.current,hover,tex,1-(1-progress)**3,lift)
-   if(progress<1||motion)invalidate()
+   const next=JSON.stringify([key,p.layers.stretch,p.mode,p.mark,p.step,p.selected,p.night,p.rows.map(r=>[r.m,r.status])])
+   if(last!==next){mesh=surfaces(p);last=next}
+   if(!mesh.length){canvas.getContext('2d')!.clearRect(0,0,canvas.width,canvas.height);scene=undefined;return}
+   scene=draw(canvas,w,h,D,cam,p,hover,mesh,graphics)
   }
-  function invalidate(){if(!raf)raf=requestAnimationFrame(paint)}
+  function invalidate(){if(!dead&&!raf)raf=requestAnimationFrame(paint)}
   redraw.current=invalidate
   function resize(){
    const b=canvas.getBoundingClientRect();const reset=w===0||(w/h<.96)!==(b.width/b.height<.96)
@@ -196,19 +234,11 @@ export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
    if(reset)cam=home()
    invalidate()
   }
-  const obs=new ResizeObserver(resize);obs.observe(canvas);resize();tex.onload=invalidate;tex.src=import.meta.env.BASE_URL+'lines.png'
+  const obs=new ResizeObserver(resize);obs.observe(canvas);resize()
   document.fonts.ready.then(invalidate)
-  function pick(x:number,y:number){
-   const hits=scene?.hits||[]
-   ctx.save();ctx.resetTransform()
-   for(let i=hits.length-1;i>=0;i--){
-    const {bounds:b,path,id}=hits[i]
-    if(b?Math.abs(x-b[0])<b[2]/2&&Math.abs(y-b[1])<b[3]/2:ctx.isPointInPath(path,x,y)){ctx.restore();return id}
-   }
-   ctx.restore();return ''
-  }
+  const pick=(x:number,y:number,touch=false)=>scene?.pick(x,y,touch)||''
   function zoom(factor:number,x=w/2,y=h/2){
-   const m=clamp(cam.k*factor,.48,7)/cam.k
+   const m=clamp(cam.k*factor,.45,30)/cam.k
    cam.dx=(cam.dx+w/2-x)*m+x-w/2;cam.dy=(cam.dy+h/2-y)*m+y-h/2
    cam.k*=m;invalidate()
   }
@@ -225,10 +255,10 @@ export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
    anim=requestAnimationFrame(tick)
   }
   controls.current={zoom,home:()=>fly(home()),turn:()=>fly({...cam,angle:cam.angle+90,dx:0,dy:0}),locate:id=>{
-   const r=latest.current.rows.find(z=>z.id===id)
-   if(!r||!scene)return
-   const [x,y]=scene.project(...(r.a as V),(r.hi*21+25))
-   const k=w<600?2.7:1.85,ratio=k/cam.k
+   const q=scene?.items.find(s=>s.p.id===id)
+   if(!q||!scene)return
+   const [x,y]=scene.center(q)
+   const k=q.p.type>=2?Math.min(20,Math.max(1.4,8*cam.k/scene.k)):w<600?3:2.25,ratio=k/cam.k
    fly({...cam,k,dx:ratio*(cam.dx+w/2-x),dy:ratio*(cam.dy+h/2-y)})
   }}
   let moved=false,origin:V=[0,0],drag=false
@@ -263,17 +293,17 @@ export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
    points.set(e.pointerId,[x,y]);invalidate()
   }
   function up(e:PointerEvent){if(!points.has(e.pointerId))return
-   if(!moved&&e.type==='pointerup'&&e.button===0)latest.current.onPick(pick(...rel(e)))
+   if(!moved&&e.type==='pointerup'&&e.button===0)latest.current.onPick(pick(...rel(e),e.pointerType!=='mouse'))
    points.delete(e.pointerId);canvas.style.cursor='grab'
   }
   function leave(){hover='';setTip(null);invalidate()}
   function wheel(e:WheelEvent){e.preventDefault();cancelAnimationFrame(anim);zoom(Math.exp(-clamp(e.deltaY,-150,150)*.002),...rel(e));leave()}
   function block(e:MouseEvent){e.preventDefault()}
   canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);canvas.addEventListener('pointerleave',leave);canvas.addEventListener('wheel',wheel,{passive:false});canvas.addEventListener('contextmenu',block)
-  return ()=>{obs.disconnect();cancelAnimationFrame(raf);cancelAnimationFrame(anim);tex.onload=null;canvas.removeEventListener('wheel',wheel);canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);canvas.removeEventListener('pointerleave',leave);canvas.removeEventListener('contextmenu',block)}
+  return ()=>{obs.disconnect();cancelAnimationFrame(raf);cancelAnimationFrame(anim);dead=true;graphics?.dispose();canvas.removeEventListener('wheel',wheel);canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);canvas.removeEventListener('pointerleave',leave);canvas.removeEventListener('contextmenu',block)}
  },[])
  useEffect(()=>{redraw.current()})
- const row=tip&&props.rows.find(r=>r.id===tip.id)
- return <><canvas className="scene" ref={el} aria-label="Интерактивная модель захваток. Перетащите для вращения, используйте колесо или два пальца для увеличения. Все данные доступны в накопительной ведомости."/>
- {tip&&row&&<div className="hint" style={{left:tip.x,top:tip.y}}><b>{row.alias} · {vol(row.plan)}</b><span>{names[row.m]}</span><span>{row.plan?pct(row.fraction)+' · ':''}{statusNames[row.status]}</span></div>}</>
+ const row=tip&&props.rows.find(r=>r.id===tip.id),u=tip&&byId.get(tip.id)
+ return <><canvas className="scene" ref={el} aria-label="Интерактивная модель подземной части. Перетащите для вращения, используйте колесо или два пальца для увеличения."/>
+ {tip&&(row||u)&&<div className="hint" style={{left:tip.x,top:tip.y}}>{row?<><b>{label(row.alias)} · {vol(row.plan)}</b><span>{names[row.m]} · {row.parts.map(t=>elev(t.hi)).join(' / ')}</span>{milestones[row.id]&&<span>По плану {milestones[row.id].date}</span>}<span>{row.plan?pct(row.fraction)+' · ':''}{statusNames[row.status]}</span></>:u?<><b>{objectName(u)}</b><span>{factName(u)} · {elev(u.l)} м</span><span>Оси {gridRef(u)} · ФП {u.z.join(', ')}</span></>:null}</div>}</>
 })

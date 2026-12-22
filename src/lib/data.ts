@@ -1,15 +1,15 @@
 import sheet from './zones.json'
 export type Zone = (typeof sheet)[number]
 export const zones:Zone[]=sheet
-export const names=['Выполнено по листу','Ноябрь 2026','Декабрь 2026','Январь 2027','Февраль 2027','Март 2027','Срок не определён']
-export const short=['Старт','Ноя','Дек','Янв','Фев','Мар','Уточнить']
-export const palette=['#41C69C','#FFAE50','#7699FF','#55D3EC','#EF86BA','#B395F5','#A4B1C6']
+export const names=['Выполнено по листу','Декабрь 2026','Январь 2027','Февраль 2027','Март 2027','Без срока']
+export const short=['Факт','Дек','Янв','Фев','Мар']
+export const palette=['#64D2B0','#8CA4FA','#69D3EB','#EF93BC','#C3AE78','#9DADC4']
 export const statusPalette=['#BCC8DA','#FFB543','#3BCCA1','#FB7F6C','#8E92BA']
 export const statusNames=['Без записей','В работе','Выполнено','Сверх плана','Нет объёма']
-export const months=['','','','','','','','Июль','Август','Сентябрь','Октябрь','Ноябрь']
-export const sourceDone=[1584,4489,18895,23360,11000]
+export const months=['','','','','','','','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь']
+export const sourceDone=[1584,4489,18895,23118,24600,10706]
 export const base=sourceDone.reduce((a,b)=>a+b,0)
-export const legend=[base,16690,21575,26340,16700,6950]
+export const legend=[base,10050,24920,11870,16446]
 export const target=legend.reduce((a,b)=>a+b,0)
 export type Entry={id:string,z:string,d:string,shift:string,qty:number,accepted:number,team:string,doc:string,note:string}
 export type Adjust={alias:string,plan:number|null,opening:number,m:number}
@@ -37,7 +37,7 @@ export function calc(b:Book,from='',to='') {
    const balance=a.plan==null?null:round(a.plan-fact)
    const fraction=a.plan?fact/a.plan:0
    const status=balance==null?4:balance<0?3:balance===0?2:fact>0?1:0
-   const warn=z.id.startsWith('У-')&&a.alias===z.id||a.m===6||a.plan==null||z.id==='24/1'&&a.m===2||status===3
+   const warn=z.id.startsWith('В3')||a.m===5||a.plan==null||status===3
    return {...z,...a,opening,before,inc,accepted,fact,balance,fraction,status,warn}
  })
  const opening=b.useBase?b.base:0
@@ -49,10 +49,8 @@ export function calc(b:Book,from='',to='') {
 export type Summary=ReturnType<typeof calc>
 export type Row=Summary['rows'][number]
 export function issue(z:Zone){
- if(['10','12','14'].includes(z.id))return 'Отдельный объём не определён. На границе 10 и 12 стоит общая надпись «= 3866 м³». Принадлежность и разбивку нужно сверить.'
- if(z.id==='В3')return 'Зелёная заливка и синий контур. Объём 1 050 м³ показан отдельно до подтверждения статуса.'
- if(z.id==='24/1')return 'Разница между подписями и легендой декабря совпадает с объёмом этой захватки. Срок требует сверки.'
- if(z.id.startsWith('У-'))return 'Временный код. В контуре указан объём без однозначного номера захватки.'
+ if(['10','12','14'].includes(z.id))return 'Выполнено по цвету на плане. На границе 10 и 12 указано 3 866 м³. Отдельные объёмы захваток 10, 12 и 14 требуют сверки.'
+ if(z.id.startsWith('В3'))return 'На плане два контура В3. Буквы «а» и «б» добавлены в модели для различения участков по 1 376,5 и 1 050 м³.'
  return ''
 }
 export function interval(e:Entry,from:string,to:string){return(!from||e.d>=from)&&(!to||e.d<=to)}

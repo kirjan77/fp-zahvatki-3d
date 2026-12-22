@@ -2,6 +2,9 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {X,Plus,Trash2,Check,TriangleAlert,FileText,BookOpen,Minus,Maximize2,RotateCcw} from 'lucide-react'
 import {type Book,type Entry,type Row,type Summary,label,vol,fmt,readNum,names,adjusted,issue,calc,canon,base,target,today,date,months,sourceDone,legend,sum,zones,round} from '@/lib/data'
+import {axis,slabs,uprights,levelList} from '@/lib/model'
+import {palette} from '@/lib/data'
+import {rdRegister} from '@/lib/rd-register'
 export type Save=(next:Book,msg:string)=>Promise<boolean>
 export type Popup='add'|'settings'|'edit'|'source'|'audit'|'export'|'guide'|''
 export function Dialog({title,children,close,wide=false}:{title:string,children:React.ReactNode,close:()=>void,wide?:boolean}){
@@ -20,7 +23,7 @@ export function EntryForm({b,s,row,save,edit,busy}:{b:Book,s:Summary,row?:Row,sa
  const prev=round((r?.fact||0)-(id===edit?.z?edit.qty:0))
  const dupe=b.entries.some(e=>e.id!==edit?.id&&e.z===id&&e.qty===v&&e.shift===shift&&e.d===d)
  const exceeds=r?.plan&&v>0&&round(prev+v)>r.plan
- const repeated=b.useBase&&!!r?.opening&&v>0&&r.opening>=Number(r.plan)
+ const repeated=b.useBase&&v>0&&(d<='2026-12-21'||!!r?.opening&&r.opening>=Number(r.plan))
  async function submit(e:React.FormEvent){
   e.preventDefault()
   if(!id||!d||d>today())return err('Укажите захватку и дату выполнения не позднее сегодняшней.')
@@ -38,7 +41,7 @@ export function EntryForm({b,s,row,save,edit,busy}:{b:Book,s:Summary,row?:Row,sa
   <p className="fine">Вносите только новый объём бетона. Принятый объём входит в уложенный. Его можно уточнить позже в журнале.</p>
   <div className="two"><label>Подрядчик<input placeholder="Организация" value={team} maxLength={100} onChange={e=>t(e.target.value)}/></label><label>Основание<input value={doc} placeholder="№ акта или ТТН" maxLength={100} onChange={e=>ref(e.target.value)}/></label></div>
   <label>Комментарий<textarea placeholder="Например, марка бетона или участок в осях" rows={2} maxLength={480} value={note} onChange={e=>n(e.target.value)}/></label>
-  {(dupe||exceeds||repeated)?<><Warn>{dupe?'В журнале уже есть такой объём за эту смену. ':''}{repeated?'Захватка уже учтена в начальном объёме. ':''}{exceeds?'Превышение плана на '+vol(round(prev+v-r!.plan!))+'.':''}</Warn>
+  {(dupe||exceeds||repeated)?<><Warn>{dupe?'В журнале уже есть такой объём за эту смену. ':''}{repeated?'Дата или захватка может входить в стартовый объём на 21.12.2026. ':''}{exceeds?'Превышение плана на '+vol(round(prev+v-r!.plan!))+'.':''}</Warn>
   <label className="check"><input type="checkbox" checked={ack} onClick={e=>e.stopPropagation()} onChange={e=>{e.stopPropagation();confirm(e.target.checked)}}/>Подтверждаю дополнительный объём</label></>:null}
   {error&&<Warn>{error}</Warn>}
   <div className="row actions">{edit&&<button type="button" className="icon red" title="Удалить запись" onClick={()=>del(true)}><Trash2/></button>}<button disabled={busy} className="primary" type="submit"><Check/>{busy?'Сохранение…':edit?'Сохранить изменения':'Записать объём'}</button></div>
@@ -74,37 +77,58 @@ export function Config({b,save,busy}:{b:Book,save:Save,busy:boolean}){
  save({...b,base:start,target:goal,useBase:use},'Параметры учёта сохранены')}}>
  <label className="check"><input type="checkbox" checked={use} onChange={e=>toggle(e.target.checked)}/>Учитывать выполненное до начала журнала</label>
  <p className="fine">Отключите, если будете заносить всю историю с нуля. Записи в журнале сохранятся. График по листу останется доступен.</p>
- <label>Начальный объём по объекту, м³<input {...field} disabled={!use} value={q} onChange={e=>setQ(e.target.value)}/></label>
- <p className="fine">По сводке за июль–ноябрь {vol(base)}. На захватки отнесено {vol(allocated)}. Для изменения распределения откройте нужную захватку и выберите «Изменить».</p>
+ <label>Начальный объём по ФП, м³<input {...field} disabled={!use} value={q} onChange={e=>setQ(e.target.value)}/></label>
+ <p className="fine">По сводке за июль–декабрь {vol(base)}. На захватки отнесено {vol(allocated)}. Для изменения распределения откройте нужную захватку и выберите «Изменить».</p>
  <label>Общий ориентир, м³<input {...field} required value={p} onChange={e=>setP(e.target.value)}/></label>
- <p className="fine">По умолчанию {vol(target)}. Это сумма исходного выполнения и пяти плановых объёмов из легенды. Уточните по утверждённой ведомости.</p>
+ <p className="fine">По умолчанию {vol(target)}. Это сумма исходного выполнения и четырёх плановых объёмов из легенды. Уточните по утверждённой ведомости.</p>
  {error&&<Warn>{error}</Warn>}
  <div className="row actions"><button type="button" className="secondary" onClick={()=>{setQ(String(base));setP(String(target));toggle(true)}}>По листу</button><button className="primary" disabled={busy}>Сохранить</button></div></form>
 }
 export function Audit({s,open}:{s:Summary,open:(v:Popup)=>void}){
  return <div className="stack audit">
- <div className="fine">План ФП до марта 2027 г. · первая редакция · оси А–С / 1–13</div>
- <h3>Как посчитан старт</h3>
- <div className="brief">{sourceDone.map((v,i)=><div className="split" key={v}><span>{months[i+7]} 2026</span><b>{vol(v)}</b></div>)}<div className="split"><b>По месяцам</b><b>{vol(base)}</b></div></div>
- <p>В легенде итог округлён до ≈59 330 м³. 26 из 29 зелёных участков имеют индивидуальные подписи на 53 923 м³. Для 10, 12 и 14 нужна разбивка. Подпись «= 3866 м³» у границы 10 и 12 не распределена.</p>
- <p className="soft">Текущий нераспределённый старт — <b>{vol(s.unassigned)}</b>. Он уже входит в сводку. Уточняйте начальные объёмы через «Изменить» в карточке. Повторно вносить их за смену не нужно.</p>
- <h3>План по исходному листу, м³</h3>
- <div className="brief"><div className="auditGrid fine"><span>Месяц</span><span>Легенда</span><span>Подписи</span></div>{legend.map((v,i)=>{const a=sum(zones.filter(z=>z.m===i).map(z=>z.v||0));return i===0?null:<div className={'auditGrid '+(a!==v?'amber':'')} key={i}><span>{names[i]}</span><b>{fmt(v)}</b><b>{fmt(a)}</b></div>})}<div className="auditGrid"><b>Всего</b><b>{fmt(sum(legend.slice(1)))}</b><b>{fmt(sum(zones.filter(z=>z.m>0&&z.m<6).map(z=>z.v||0)))}</b></div></div>
- <Warn>Декабрь отличается на 2 050 м³. Это объём 24/1. Причину расхождения нужно проверить. У В3 зелёная заливка и синяя граница, 1 050 м³ не отнесены к отдельному месяцу.</Warn>
- <p>У-01–У-06 — рабочие коды шести контуров без однозначного номера. В модели сохранены очертания захваток. Разделение на уровни −14,250 и −9,000 показано условно, толщина увеличена для наглядности. Объёмы взяты из подписей, вычислять их по 3D-геометрии нельзя.</p>
- <div className="row"><button className="secondary" onClick={()=>open('source')}><FileText/>Чертёж</button><button className="primary" onClick={()=>open('settings')}>Настроить учёт</button></div></div>
+ <h3>План ФП от 21.12.2026</h3>
+ <p>73 контура с пандусами. Захватка 26 единая. Захватка 27 разделена на 27/1 и 27/2.</p>
+ <div className="brief">{legend.map((v,i)=><div className="split" key={i}><span>{names[i]}</span><b>{vol(v)}</b></div>)}
+ <div className="split"><strong>Всего по легенде</strong><strong>{vol(target)}</strong></div></div>
+ <p>Суммы по контурам каждого из четырёх плановых месяцев совпадают с легендой. По выполненным контурам читается 79 322,5 м³. Разница с 83 392 м³ составляет 4 069,5 м³.</p>
+ <Warn>Для 10, 12 и 14 нужна разбивка. Даже если отнести 3 866 м³ на границе 10 и 12 к этим захваткам, останется расхождение 203,5 м³. Его нельзя автоматически приписать захватке 14.</Warn>
+ <p>В текущих настройках без распределения осталось <b>{vol(s.unassigned)}</b>. Объём уже входит в общий итог. При уточнении корректируйте начальное значение захватки.</p>
+ <p>На плане два участка В3. В модели западный участок обозначен В3а, восточный — В3б.</p>
+ <h3>Вертикальные конструкции</h3><p>Колонны и стены дают 1 685,53 м³ по отдельной схеме. Объём за сутки 7,75 м³ показан справочно. Итоги по вертикальным конструкциям не включены в журнал плиты.</p>
+ <button className="secondary" onClick={()=>open('source')}><FileText/>План и источники</button>
+ </div>
 }
 export function Source({r}:{r?:Row}){
- const holder=useRef<HTMLDivElement>(null),[scale,setScale]=useState(r?2:1)
- useEffect(()=>{if(!holder.current)return
- const h=holder.current
- if(!r){h.scrollTo(0,0);return}
- const frame=requestAnimationFrame(()=>h.scrollTo(h.scrollWidth*r.a[0]/842-h.clientWidth/2,h.scrollHeight*r.a[1]/1191-h.clientHeight/2))
- return ()=>cancelAnimationFrame(frame)
- },[r,scale])
- return <div className="stack"><div className="split"><div className="fine">{r?r.alias+' · '+vol(r.v):'Схема захваток · первая редакция'}</div><div className="row"><button title="Уменьшить" className="icon" onClick={()=>setScale(Math.max(1,scale-1))}><Minus/></button>{scale}×<button title="Увеличить" className="icon" onClick={()=>setScale(Math.min(7,scale+1))}><Plus/></button></div></div>
- <div className="sourceScroll" ref={holder}><svg viewBox="0 0 842 1191" style={{width:(scale*100)+'%',display:'block'}}><image href={import.meta.env.BASE_URL+'plan.webp'} width="842" height="1191"/>{r&&<polygon points={r.p.map(p=>p.join(',')).join(' ')} fill="#ffb40025" stroke="#f43f36" strokeWidth="2" strokeLinejoin="round"/>}</svg></div></div>
+ const [scale,zoom]=useState(1),[show,toggle]=useState(true)
+ return <div className="sourcePlan">
+ <div className="sourceBody">
+ <div className="sourceTools"><button aria-label="Уменьшить план" className="icon" onClick={()=>zoom(Math.max(1,scale-.5))}><Minus/></button><button className="textBtn" onClick={()=>zoom(1)}>{Math.round(scale*100)}%</button><button aria-label="Увеличить план" className="icon" onClick={()=>zoom(Math.min(5,scale+.5))}><Plus/></button><label className="check"><input type="checkbox" checked={show} onChange={()=>toggle(!show)}/>Факт</label></div>
+ <div className="sourceViewport"><svg viewBox="32 55 820 1080" style={{width:scale*100+'%',display:'block'}} xmlns="http://www.w3.org/2000/svg">
+ {zones.map(z=><polygon key={z.id} fill={palette[z.m]} stroke={z.id===r?.id?'#162b97':'white'} strokeWidth={z.id===r?.id?4:1.6} opacity={r && r.id!==z.id ? 0.3 : 1} points={z.p.map(a=>a.join(',')).join(' ')}/>)}
+ <g fontSize="12" textAnchor="middle" fill="#435872">
+ {axis.x.map((x,i)=><g key={x}><path d={'M '+x+' 91 v1010'} stroke="#16386344" strokeDasharray="4 5"/><text x={x} y="83">{i+1}</text></g>)}
+ {axis.y.map((y,i)=><g key={y}><path d={'M 65 '+y+' h676'} stroke="#16386344" strokeDasharray="4 5"/><text x="50" y={y+4}>{axis.letters[i]}</text></g>)}
+ </g>
+ {show&&uprights.filter(u=>u.f).map(u=><polygon key={u.id} points={u.rings[0].map(a=>a.join(',')).join(' ')} fill={u.type===3?'#0071ba':u.f===2?'#ffb211':'#db3d22'} stroke={u.type===3?'#0071ba':'#ca5031'} strokeWidth={u.type===3?2:.4}/>)}
+ {zones.map(z=><text x={z.a[0]} y={z.a[1]} key={z.id} fill="#162745" textAnchor="middle" fontSize="10" fontWeight="bold" stroke="white" strokeWidth="2" paintOrder="stroke">{z.id.replace('Пандус ','П')}</text>)}
+ </svg></div></div>
+ <div className="sourceNotes stack"><h3>План ФП · 21.12.2026</h3>
+ {r&&<b>{label(r.alias)} · {levelList(r)} м</b>}
+ <p>Векторная схема по листу «ПЛАН захваток - ФП 211226 (1)». Красным показаны колонны, синим стены, жёлтым метка за сутки по схеме «План-факт Верт. Конст.» от 21.12.2026.</p>
+ <p>За основу взяты оси 1–13 / А–С. Локальное понижение на −15,700 показано по КЖ5, л. 15–16. Для верхней группы принята отметка основания −9,000 по плану ФП и схемам КЖ8 и КЖ9. В заголовках комплектов и штампе л. 2 КЖ8 фигурирует −8,550. Привязку уточняйте по разрезам.</p>
+ <h3>Реестр комплектов КЖ</h3><div className="rdList">{rdRegister.map(x=><div key={x.code}><b>{x.code}</b><span>{x.scope}</span></div>)}</div><p>Перекрытия перечислены справочно. Исходная рабочая документация в модель не включена.</p></div>
+ </div>
 }
 export function Guide(){
- return <div className="stack audit"><h3>От обхода до отчёта</h3><p><b>1. Сверьте старт.</b> В «Сверке с листом» проверьте начальные 59 328 м³. При необходимости переключитесь на учёт с нуля. Уточняйте номер, план, месяц и начальный объём в карточке.</p><p><b>2. Выберите участок.</b> Нажмите на контур или найдите номер поиском. «Чертёж» откроет исходную схему с подсветкой контура. Для вращения потяните модель, для переноса используйте режим руки или Shift. Масштаб меняют колесо и два пальца.</p><p><b>3. Внесите смену.</b> Введите только прибавку. Например, 80 и 120 м³ за две смены дадут 200 м³. Если принято 170 м³, это часть двух записей. Редактируйте принятую часть в журнале.</p><p><b>4. Закройте период.</b> На вкладке «Накопительная» выберите даты. К объёму до начала периода прибавится факт за период. Приёмка выводится отдельно. Выгрузите ведомость или журнал через меню скачивания.</p><p><b>5. Покажите ход работ.</b> «По месяцам» показывает график, кнопка воспроизведения — его последовательность. «Готовность» показывает учтённый объём. Цветовое заполнение отражает долю объёма, а не физическую границу бетонирования.</p></div>
+ return <div className="stack audit"><h3>Слои, отметки и выбор</h3>
+ <p>Нажмите глаз, чтобы скрыть конструкцию. «Отдельно» оставляет один тип. Выберите отметку основания или нажмите «Все». Сброс возвращает исходный вид.</p>
+ <p>В разделе колонн и стен «Факт» показывает цветные метки на 21 декабря. «По плану» показывает контуры с плана плиты. «Вместе» выделяет выполненные участки на сером фоне остальных конструкций. Отсутствие метки не подтверждает отсутствие бетона.</p>
+ <p>Опоры и участки стен считаются как объекты схемы. Соседние и переходящие через уровни контуры могут быть разделены. Эти числа не заменяют спецификацию. Код элемента присвоен для поиска в модели.</p>
+ <p>Вращайте модель пальцем, масштабируйте двумя пальцами или колесом мыши. Перемещайте с помощью кнопки с ладонью. Коснитесь элемента, чтобы открыть карточку. На телефоне раскройте её внизу экрана.</p>
+ <h3>Как читать высоты</h3><p>Основные уровни показаны укрупнённо. Размеры взяты из графики плана. Высоты колонн подобраны по осям и сечениям из КЖ, где удалось сопоставление. Остальные высоты, толщина плиты и стен, границы перепадов условны. Пандусы показаны по контуру без продольного уклона. Для наглядности ось Z можно увеличить в 2,45 раза.</p>
+ <p>«Подписи отметок» выводит надписи внутри контура ФП, в том числе у приямков. Приблизьте для детализации. Привязку каждой отметки проверяйте на разрезах. Для разбивки, расчёта объёмов и приёмки используйте РД и исполнительные документы.</p>
+ <h3>Журнал плиты и пандусов</h3>
+ <p>Начальный объём по легенде составляет 83 392 м³. Добавляйте только новые объёмы. В принятом объёме указывайте часть уложенного. Статус бетонирования и документальная приёмка учитываются отдельно.</p>
+ <p>Журнал хранится в браузере. В разделе выгрузки доступны копия JSON и таблицы CSV. Предыдущий журнал сохранён отдельно, если его вели на этом устройстве.</p>
+ </div>
 }

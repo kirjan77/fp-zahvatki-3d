@@ -1,4 +1,6 @@
 'use client'
+import {levelList} from '@/lib/model'
+import {checkBook,previousBook} from '@/lib/storage'
 import React,{useState} from 'react'
 import {Plus,Search,Download,Pencil,FileSpreadsheet,Database,Upload,ChevronRight,Printer,X,CalendarRange,ClipboardList} from 'lucide-react'
 import {type Book,type Entry,type Row,type Summary,calc,label,today,date,fmt,vol,sum,pct,canon,names,statusNames,statusPalette,palette,interval,round} from '@/lib/data'
@@ -21,7 +23,7 @@ export function Reports({b,tab,f,set,choose,edit,add,exp}:{b:Book,tab:string,f:F
  const fields=(p:Partial<Filter>)=>set({...f,...p})
  const error=f.from&&f.to&&f.from>f.to
  return <div className="reports">
- <div className="split title"><div><h1>{journal?'Журнал бетонирования':'Накопительная ведомость'}</h1><p className="fine">{per(f)} · {journal?list.length+' зап.':selected.length+' из '+s.rows.length+' захваток'} · м³</p></div>
+ <div className="split title"><div><h1>{journal?'Журнал бетонирования ФП':'Накопительная по ФП'}</h1><p className="fine">{per(f)} · {journal?list.length+' зап.':selected.length+' из '+s.rows.length+' захваток'} · м³</p></div>
  <div className="row noPrint"><button className="secondary" onClick={exp}><Download/>Выгрузить</button></div></div>
  <div className="filters noPrint">
  <div className="searchInput"><Search/><input placeholder="Найти захватку" value={f.q} onChange={e=>fields({q:e.target.value,exact:''})}/></div>
@@ -39,10 +41,10 @@ export function Reports({b,tab,f,set,choose,edit,add,exp}:{b:Book,tab:string,f:F
  {selected.map(z=><tr key={z.id} onClick={()=>choose(z.id)}><td><button className="linkCell">{z.alias}{z.warn&&<span className="smallAlert" title="На сверку">!</span>}</button></td>
  <td><span className="swatch" style={{background:palette[z.m]}}/>{names[z.m]}</td><td>{fmt(z.plan)}</td><td>{fmt(z.before)}</td><td className={z.inc?'blue':''}>{fmt(z.inc)}</td><td>{fmt(z.accepted)}</td><td><b>{!z.opening&&!z.plan&&!z.fact?'—':fmt(z.fact)}</b></td><td className={z.status===3?'red':''}>{fmt(z.balance)}</td><td><div className="progressCell"><span className="track"><i style={{width:Math.min(z.fraction*100,100)+'%',background:statusPalette[z.status]}}/></span>{z.plan?pct(z.fraction):'—'}</div></td><td><button className="icon" title={'Внести объём · '+z.alias} onClick={e=>{e.stopPropagation();add(z.id)}}><Plus/></button></td></tr>)}
  {all&&s.unassigned>0&&<tr className="remainder"><td colSpan={3}>Старт без разбивки</td><td>{fmt(s.unassigned)}</td><td>—</td><td>—</td><td><b>{fmt(s.unassigned)}</b></td><td colSpan={3}/></tr>}
- </tbody><tfoot><tr><td colSpan={2}>{all?'По объекту':'По выборке'}</td><td>{all?fmt(b.target):selected.some(r=>!r.plan)?'—':fmt(sum(selected.map(z=>z.plan!)))}</td><td>{fmt(start)}</td><td>{fmt(plus)}</td><td>{fmt(accepted)}</td><td>{fmt(total)}</td><td>{all?fmt(s.remaining):'—'}</td><td colSpan={2}>{all?pct(s.fraction):''}</td></tr></tfoot></table>}
+ </tbody><tfoot><tr><td colSpan={2}>{all?'Плита и пандусы':'По выборке'}</td><td>{all?fmt(b.target):selected.some(r=>!r.plan)?'—':fmt(sum(selected.map(z=>z.plan!)))}</td><td>{fmt(start)}</td><td>{fmt(plus)}</td><td>{fmt(accepted)}</td><td>{fmt(total)}</td><td>{all?fmt(s.remaining):'—'}</td><td colSpan={2}>{all?pct(s.fraction):''}</td></tr></tfoot></table>}
  {!(journal?list:selected).length&&<div className="empty"><ClipboardList size={34}/><h3>{journal&&!b.entries.length?'Журнал пока пуст':'Нет записей по фильтрам'}</h3>{journal&&!b.entries.length?<><p>Здесь появятся внесённые смены. Начальный объём учитывается в ведомости.</p><button className="primary" onClick={()=>add()}><Plus/>Внести объём</button></>:<button className="secondary" onClick={()=>set(emptyFilter)}>Сбросить фильтры</button>}</div>}
  </div>
- <div className="fine foot">{journal?'Откройте запись, чтобы уточнить принятый объём, реквизиты документа или исправить ошибку.':'¹ Приёмка в записях за период. В начале учёта использованы '+(b.useBase?'данные листа с учётом корректировок. Без разбивки по захваткам осталось '+vol(s.unassigned)+'.':'нулевые остатки.')+' Итоговый план по объекту — общий ориентир. Суммы подписей и легенды расходятся. Отрицательный остаток показывает превышение плана.'}</div>
+ <div className="fine foot">{journal?'Откройте запись, чтобы уточнить принятый объём, реквизиты документа или исправить ошибку.':'¹ Приёмка в записях за период. В начале учёта использованы '+(b.useBase?'данные листа с учётом корректировок. Без разбивки по захваткам осталось '+vol(s.unassigned)+'.':'нулевые остатки.')+' Итоговый план по ФП — общий ориентир. Суммы подписей и легенды расходятся. Отрицательный остаток показывает превышение плана.'}</div>
  </>}
  </div>
 }
@@ -60,18 +62,18 @@ export function csv(b:Book,f:Filter,journal:boolean){
  const id=(t:string)=>'Захв. '+t
  const out:Cell[][]=journal?[['Дата работ','Смена','Захватка','Код на схеме','Уложено, м³','Из них принято, м³','Подрядчик','Основание','Комментарий'],
  ...list.map(e=>[date(e.d),e.shift,id(s.rows.find(z=>z.id===e.z)!.alias),id(e.z),e.qty,e.accepted,e.team,e.doc,e.note])]:
- [['Захватка','Код на схеме','Этап','План, м³','Старт, м³','До периода со стартом, м³','За период, м³','Принято за период, м³','Накоплено, м³','Остаток, м³','Готовность','Подпись на листе, м³','Нужна сверка'],
- ...selected.map(z=>[id(z.alias),id(z.id),names[z.m],z.plan,z.opening,z.before,z.inc,z.accepted,!z.plan&&!z.fact?null:z.fact,z.balance,z.plan?pct(z.fraction):null,z.v,z.warn?'Да':''])]
+ [['Захватка','Код на схеме','Этап','План, м³','Старт, м³','До периода со стартом, м³','За период, м³','Принято за период, м³','Накоплено, м³','Остаток, м³','Готовность','Подпись на листе, м³','Нужна сверка','Уровни на модели, м','Оси'],
+ ...selected.map(z=>[id(z.alias),id(z.id),names[z.m],z.plan,z.opening,z.before,z.inc,z.accepted,!z.plan&&!z.fact?null:z.fact,z.balance,z.plan?pct(z.fraction):null,z.v,z.warn?'Да':'',levelList(z),z.axes])]
  if(!journal){
    if(all&&s.unassigned>0)out.push(['Без разбивки',null,null,null,s.unassigned,s.unassigned,0,0,s.unassigned])
-   out.push([all?'По объекту':'По выборке',null,null,all?b.target:null,all?s.opening:sum(selected.map(z=>z.opening)),start,plus,accepted,total,all?s.remaining:null,all?pct(s.fraction):null])
-   out.push([per(f)],['Общий ориентир по объекту задаётся отдельно. Подписи захваток расходятся с легендой. Старт учитывается один раз.'])
+   out.push([all?'Плита и пандусы':'По выборке',null,null,all?b.target:null,all?s.opening:sum(selected.map(z=>z.opening)),start,plus,accepted,total,all?s.remaining:null,all?pct(s.fraction):null])
+   out.push([per(f)],['Общий ориентир по ФП задаётся отдельно. Подписи захваток расходятся с легендой. Старт учитывается один раз.'])
  }
  return '\uFEFF'+out.map(row=>row.map(serialize).join(';')).join('\r\n')
 }
 export function Export({b,f,save,busy,onPrint}:{b:Book,f:Filter,save:Save,busy:boolean,onPrint:()=>void}){
  const [imported,imp]=useState<Book>(),[error,err]=useState(''),[all,allSet]=useState(false)
- const filter=all?emptyFilter:f
+ const filter=all?emptyFilter:f,old=previousBook()
  const invalid=!!filter.to&&filter.from>filter.to
  function dump(log:boolean){download((log?'Журнал_':'Накопительная_')+today()+'.csv',new Blob([csv(b,filter,log)],{type:'text/csv;charset=utf-8'}))}
  return <div className="stack">
@@ -81,11 +83,11 @@ export function Export({b,f,save,busy,onPrint}:{b:Book,f:Filter,save:Save,busy:b
  <button disabled={invalid} className="secondary left" onClick={()=>dump(false)}><FileSpreadsheet/>Накопительная для Excel · CSV</button>
  <button disabled={invalid} className="secondary left" onClick={()=>dump(true)}><FileSpreadsheet/>Журнал для Excel · CSV</button>
  <button disabled={invalid} className="secondary left" onClick={onPrint}><Printer/>Печать текущего вида / PDF</button>
- <hr/><h3>Резервная копия</h3><p className="fine">Записи хранятся только в этом браузере и не синхронизируются между устройствами. Сохраните JSON-копию, чтобы перенести журнал или восстановить его после очистки браузера.</p>
- <div className="row"><button className="secondary" onClick={()=>download('ФП_'+today()+'.json',new Blob([JSON.stringify({format:'fp-v1',book:b})],{type:'application/json'}))}><Database/>Скачать JSON</button>
+ <hr/>{old&&<><Warn>В браузере остался журнал предыдущего плана. Он хранится отдельно. Проверьте даты и новые границы перед переносом записей, чтобы избежать двойного учёта.</Warn><button className="secondary" onClick={()=>download('ФП_прежний_журнал.json',new Blob([JSON.stringify({format:'fp-v1',book:old})],{type:'application/json'}))}>Скачать прежний журнал</button></>}<h3>Резервная копия</h3><p className="fine">Записи хранятся только в этом браузере и не синхронизируются между устройствами. Сохраните JSON-копию, чтобы перенести журнал или восстановить его после очистки браузера.</p>
+ <div className="row"><button className="secondary" onClick={()=>download('ФП_'+today()+'.json',new Blob([JSON.stringify({format:'fp-211226',book:b})],{type:'application/json'}))}><Database/>Скачать JSON</button>
  <label className="secondary file"><Upload/>Загрузить<input type="file" accept=".json,application/json" hidden onChange={async e=>{
  const file=e.target.files?.[0];if(!file)return
- try{if(file.size>2000000)throw Error();const v=JSON.parse(await file.text());if(v.format!=='fp-v1'||!Array.isArray(v.book.entries))throw Error();calc(v.book);imp(v.book);err('')}catch{err('Выберите резервную копию этого проекта.');imp(undefined)}
+ try{if(file.size>2000000)throw Error();const v=JSON.parse(await file.text());if(v.format!=='fp-211226'||!Array.isArray(v.book.entries))throw Error();checkBook(v.book);calc(v.book);imp(v.book);err('')}catch{err('Нужна корректная копия журнала по плану 21.12.2026. Старые границы и объёмы требуют сверки.');imp(undefined)}
  }}/></label></div>
  {error&&<Warn>{error}</Warn>}{imported&&<><Warn>Заменить текущий журнал и настройки данными из копии? В ней {imported.entries.length} зап. Объём с учётом старта {vol(calc(imported).fact)}.</Warn><button className="danger" disabled={busy} onClick={()=>save(imported,'Резервная копия восстановлена')}>Подтвердить замену</button></>}
  </div>
