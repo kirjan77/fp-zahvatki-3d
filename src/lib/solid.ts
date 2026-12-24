@@ -1,5 +1,5 @@
 import {BufferGeometry, Float32BufferAttribute, MeshBasicMaterial, Mesh, DoubleSide, Camera, Scene, ShapeUtils, Vector2, WebGLRenderer, Color, LineBasicMaterial, LineSegments} from 'three'
-import {type Piece, at} from './model'
+import {type Piece, at,works} from './model'
 export type V=[number,number]
 export type View={k:number,ox:number,oy:number,sin:number,cos:number,sq:number,zz:number,w:number,h:number}
 export type Solid={p:Piece,base:number,top:number,fill:string,selected:boolean,quiet:boolean}
@@ -64,7 +64,7 @@ export function gpu(){
      const side=color.clone().multiplyScalar(m),lower=side.clone().multiplyScalar(.72)
      vertex(x,y,base,lower);vertex(u,w,base,lower);vertex(x,y,top,side)
      vertex(x,y,top,side);vertex(u,w,base,lower);vertex(u,w,top,side)
-     if(p.type<2||p.type===3||selected){
+     if(p.type!==2||selected){
       outline.push(x,y,top,u,w,top)
       inks.push(edge.r,edge.g,edge.b,edge.r,edge.g,edge.b)
      }
@@ -124,9 +124,17 @@ export function paintSoftware(ctx:CanvasRenderingContext2D,v:View,items:Solid[],
   ctx.strokeStyle=p.type<2?'#f7ffff':dim(fill,.75);ctx.stroke(surface)
  }
 }
-export function geometry(p:Piece,stretch:boolean){
+export function geometry(p:Piece,stretch:boolean,spread=true){
  const k=stretch?2.45:1
  const z=at(p.l)*k,delta=p.h*.003142*k
+ if(p.type>=4){
+  const slab=p.l===1?1000:p.l===0?2000:2500
+  // Diagrammatic separation independent of Z magnification. Ignore omitted interlayers.
+  const above=works.slice(0,p.type-4).reduce((n,w)=>n+w.mm!,0)
+  const plane=z-(slab+above)*.003142*k-(spread?(p.type-3)*191:0)
+  const top=plane+(p.f ? .002 : 0)
+  return {top,base:top-delta}
+ }
  return p.type<2?{base:z-delta,top:z}:{base:z,top:z+delta}
 }
 

@@ -17,9 +17,10 @@ function surfaces(p:Params){
   const quiet=t.type<2&&(p.step>=0?r.m>p.step:p.mark>=0&&p.mark!==idx)
   let fill=t.type<2?(quiet?(p.night?'#475974':'#d6e0ed'):paletteFor(r,p.mode)):tints[t.type]
   if(t.type>=2&&p.layers.variant==='both'&&!t.f)fill=p.night?'#7488a4':'#a1afc5'
+  if(t.type===5&&p.layers.variant!=='plan')fill=p.night?'#879ab8':'#a3b2cc'
   if(t.type===2&&t.f===2&&p.layers.variant!=='plan')fill='#ffb211'
   if(selected)fill='#355ffc'
-  return {p:t,selected,quiet,fill,...geometry(t,p.layers.stretch)}
+  return {p:t,selected,quiet,fill,...geometry(t,p.layers.stretch,p.layers.spread)}
  })
 }
 function draw(canvas:HTMLCanvasElement,W:number,H:number,D:number,cam:Cam,p:Params,hover:string,items:Solid[],graphics:ReturnType<typeof gpu>){
@@ -76,7 +77,7 @@ function draw(canvas:HTMLCanvasElement,W:number,H:number,D:number,cam:Cam,p:Para
   ys.forEach((y,i)=>{
    if(y<ymin-8||y>ymax+8)return
    line(pos(xmin-5,y,floor),pos(xmax+5,y,floor))
-   const flip=sin<-.15?1:-1
+   const flip=p.layers.spread&&p.layers.show.slice(4).some(Boolean)&&!flat?(sin<0?-1:1):(sin<-.15?1:-1)
    tick(flip<0?xmin:xmax,y,cos*flip,sin*sq*flip,axis.letters[i])
   })
   c.stroke();c.restore()
@@ -104,7 +105,7 @@ function draw(canvas:HTMLCanvasElement,W:number,H:number,D:number,cam:Cam,p:Para
    c.strokeStyle=q.fill;c.stroke()
   }
   if(!focused)continue
-  if(q.p.type<2){
+  if(q.p.type<2||q.p.type>=4){
    c.strokeStyle=q.selected?'#1e41b0':'#123c65';c.lineWidth=q.selected?2.8:1.9
    c.stroke(projected(q))
   }else{
@@ -176,7 +177,7 @@ function draw(canvas:HTMLCanvasElement,W:number,H:number,D:number,cam:Cam,p:Para
      continue
     }
     const t=projected(q)
-    c.lineWidth=(q.p.type>1?2*allowance+1:1)
+    c.lineWidth=(q.p.type>1&&q.p.type<4?2*allowance+1:1)
     let hit=c.isPointInPath(t,x,y,'evenodd')||c.isPointInStroke(t,x,y)
     if(!hit&&!flat){
      const down=(q.top-q.base)*zz*k
@@ -187,7 +188,7 @@ function draw(canvas:HTMLCanvasElement,W:number,H:number,D:number,cam:Cam,p:Para
       if(y>=yy&&y<=yy+down)hit=true
      }
     }
-    const near=(q.p.type>=2?3000:0)+q.top
+    const near=(q.p.type>=2&&q.p.type<4?3000:0)+q.top
     if(hit&&near>=depth){best=q.p.id;depth=near}
    }
    return labelHit?.id||best
@@ -209,13 +210,13 @@ export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
   let w=0,h=0,D=1,raf=0,hover='',flat=latest.current.flat
   const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
   let scene:ReturnType<typeof draw>|undefined,anim=0,last='',oldSet='',dead=false,mesh:Solid[]=[]
-  const home=():Cam=>({angle:flat?0:(w/h<.96?12:64),tilt:flat?90:(w/h<.96?57:37),k:1,dx:0,dy:0})
+  const home=():Cam=>({angle:flat?0:(w/h<.96?12:64),tilt:flat?90:latest.current.layers.spread&&latest.current.layers.show.slice(4).filter(Boolean).length>1?(w/h<.96?31:21):(w/h<.96?57:37),k:1,dx:0,dy:0})
   let cam=home()
   function paint(){
    raf=0
    if(h<=0||w<=0||dead)return
    const p=latest.current
-   const key=JSON.stringify([p.layers.show,p.layers.levels,p.layers.variant])
+   const key=JSON.stringify([p.layers.spread,p.layers.show,p.layers.levels,p.layers.variant])
    if(flat!==p.flat||oldSet!==key){
     flat=p.flat;cam=home();oldSet=key;hover='';setTip(null);cancelAnimationFrame(anim)
    }
@@ -258,7 +259,7 @@ export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
    const q=scene?.items.find(s=>s.p.id===id)
    if(!q||!scene)return
    const [x,y]=scene.center(q)
-   const k=q.p.type>=2?Math.min(20,Math.max(1.4,8*cam.k/scene.k)):w<600?3:2.25,ratio=k/cam.k
+   const k=q.p.type>=2&&q.p.type<4?Math.min(20,Math.max(1.4,8*cam.k/scene.k)):w<600?3:2.25,ratio=k/cam.k
    fly({...cam,k,dx:ratio*(cam.dx+w/2-x),dy:ratio*(cam.dy+h/2-y)})
   }}
   let moved=false,origin:V=[0,0],drag=false
@@ -305,5 +306,5 @@ export const Scene=forwardRef<Viewer,Params>(function Scene(props,ref){
  useEffect(()=>{redraw.current()})
  const row=tip&&props.rows.find(r=>r.id===tip.id),u=tip&&byId.get(tip.id)
  return <><canvas className="scene" ref={el} aria-label="Интерактивная модель подземной части. Перетащите для вращения, используйте колесо или два пальца для увеличения."/>
- {tip&&(row||u)&&<div className="hint" style={{left:tip.x,top:tip.y}}>{row?<><b>{label(row.alias)} · {vol(row.plan)}</b><span>{names[row.m]} · {row.parts.map(t=>elev(t.hi)).join(' / ')}</span>{milestones[row.id]&&<span>По плану {milestones[row.id].date}</span>}<span>{row.plan?pct(row.fraction)+' · ':''}{statusNames[row.status]}</span></>:u?<><b>{objectName(u)}</b><span>{factName(u)} · {elev(u.l)} м</span><span>Оси {gridRef(u)} · ФП {u.z.join(', ')}</span></>:null}</div>}</>
+ {tip&&(row||u)&&<div className="hint" style={{left:tip.x,top:tip.y}}>{row?<><b>{label(row.alias)} · {vol(row.plan)}</b><span>{names[row.m]} · {row.parts.map(t=>elev(t.hi)).join(' / ')}</span>{milestones[row.id]&&<span>Проект · {milestones[row.id].date}</span>}<span>{row.plan?pct(row.fraction)+' · ':''}{statusNames[row.status]}</span></>:u?<><b>{objectName(u)}</b><span>{factName(u)} · {elev(u.l)} м</span><span>Оси {gridRef(u)} · ФП {u.z.join(', ')}</span></>:null}</div>}</>
 })

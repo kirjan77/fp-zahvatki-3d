@@ -1,3 +1,7 @@
+import mapped from './mapped.json'
+import ground from './ground.json'
+export const works=ground
+export const groundTypes=[4,5,6]
 import columns from './columns.json'
 import walls from './walls.json'
 import sourceGrid from './grid.json'
@@ -8,11 +12,11 @@ export const elev=(n:number)=>n===1?'−9,000':n===0?'−14,250':'−15,700'
 export const heightText=(n:number)=>'−'+(Math.abs(n)/1000).toFixed(3).replace('.',',')
 export const at=(l:number)=> (l===1?6.7:l===0?1.45:0)*3.142
 export const levelList=(z:typeof zones[number])=>z.parts.map(t=>elev(t.hi)).join(' / ')
-export const kinds=['Плита','Пандусы','Колонны','Стены']
-export const tints=['#50b9a2','#9576db','#ec623f','#0087ba']
-export const types=['Фундаментная плита','Пандусы','Колонны','Стены']
-export type Layers={show:boolean[],levels:number[],variant:'actual'|'plan'|'both',stretch:boolean,spots:boolean}
-export const initialLayers:Layers={show:[true,true,true,true],levels:bases,variant:'actual',stretch:true,spots:false}
+export const kinds=['Плита','Пандусы','Колонны','Стены','Стяжка','Гидроизоляция','Подбетонка']
+export const tints=['#50b9a2','#9576db','#ec623f','#0087ba','#e89742','#9466c8','#279caa']
+export const types=['Фундаментная плита','Пандусы','Колонны','Стены',...ground.slice(0,3).map(w=>w.name)]
+export type Layers={show:boolean[],levels:number[],variant:'actual'|'plan'|'both',spread:boolean,stretch:boolean,spots:boolean}
+export const initialLayers:Layers={show:[true,true,true,true,false,false,false],spread:true,levels:bases,variant:'actual',stretch:true,spots:false}
 export type Piece={
  id:string, type:number, l:number, a:number[], z:string[], rings:number[][][], f:number,
  r:string, h:number, round?:boolean
@@ -30,11 +34,17 @@ export const uprights:Piece[]=[
  ...walls.map((w,i)=>({id:'Ст-'+String(i+1).padStart(3,'0'),type:3,
   a:w.a,z:w.z,l:w.l,f:w.f,r:'',h:w.h,rings:w.p}))
 ]
-export const pieces=slabs.concat(uprights)
-export const byId=new Map(uprights.map(u=>[u.id,u]))
+// The three reference surfaces inherit the slab sectors. Only two have mapped progress.
+const reference=groundTypes.flatMap(type=>slabs.map((p,i)=>({
+ ...p,type,id:'ref-'+type+'-'+i,h:works[type-4].mm!
+})))
+const mappedWork:Piece[]=mapped.map((p,i)=>({...p,id:'map-'+i,r:'',f:1,h:works[p.type-4].mm!}))
+const groundParts:Piece[]=[...reference,...mappedWork]
+export const pieces=slabs.concat(uprights,groundParts)
+export const byId=new Map([...uprights,...groundParts].map(u=>[u.id,u]))
 export const shapeName=(p:Piece)=>p.type===3?'Участок стены':p.round?'Круглая колонна':'Колонна'
-export const objectName=(p:Piece)=>p.type===3?'Стена '+p.id:'Колонна '+p.id
-export const factName=(p:Piece)=>p.f===2?'За сутки 21.12':p.f===1?'Факт на 21.12':'Контур по плану'
+export const objectName=(p:Piece)=>p.type>=4?types[p.type]:p.type===3?'Стена '+p.id:'Колонна '+p.id
+export const factName=(p:Piece)=>p.type===5?'Справочный контур ФП':p.f===2?'За сутки 21.12':p.f===1?'Факт на 21.12':'Проект'
 export function gridRef(p:Piece) {
  const dirs=(points:number[],coord:number,labels:string[])=>{
   const ix=points.map((a,i)=>({a,i})).sort((a,b)=>Math.abs(a.a-coord)-Math.abs(b.a-coord))[0]
@@ -44,7 +54,11 @@ export function gridRef(p:Piece) {
  }
  return dirs(axis.x,p.a[0],axis.x.map((_,i)=>String(i+1)))+' / '+dirs(axis.y,p.a[1],axis.letters.split(''))
 }
-export const visible=(layers:Layers,p:Piece)=>layers.show[p.type]&&layers.levels.includes(p.l)&&(p.type<2||layers.variant!=='actual'||!!p.f)
+export const visible=(layers:Layers,p:Piece)=>layers.show[p.type]&&layers.levels.includes(p.l)&&(
+ p.type===5 || (p.type>=4
+  ? (p.f?layers.variant!=='plan':layers.variant!=='actual')
+  : p.type<2||layers.variant!=='actual'||!!p.f)
+)
 export const paletteFor=(r:Row,mode:'month'|'done')=>mode==='month'?palette[r.m]:statusPalette[r.status]
 export const spotElevations=(id:string)=>Array.from(new Set(axis.marks.filter(m=>m.z===id).map(m=>heightText(m.e))))
 export function filterStats(layers:Layers) {
@@ -59,7 +73,7 @@ export const visibleMarks=(items:Piece[])=>{
 }
 
 
-const layerCodes=['slab','ramps','columns','walls']
+const layerCodes=['slab','ramps','columns','walls','screed','water','blind']
 const values=['-9.000','-14.250','-15.700']
 export function readView(){
  const params=new URLSearchParams(location.hash.slice(1))
@@ -70,14 +84,15 @@ export function readView(){
  const layers:Layers={...initialLayers,show:show.some(Boolean)?show:initialLayers.show,
   levels:level>=0?[bases[level]]:bases,
   variant:variant==='both'||variant==='plan'?variant:'actual',
-  stretch:params.get('z')!=='1',spots:params.get('spots')==='1'}
+  spread:params.get('spread')!=='0',stretch:params.get('z')!=='1',spots:params.get('spots')==='1'}
  return {layers,flat:params.get('view')==='2d'}
 }
 export function viewLink(layers:Layers,flat:boolean){
  const valuesList:string[]=[]
- if(!layers.show.every(Boolean))valuesList.push('layers='+layerCodes.filter((_,i)=>layers.show[i]).join(','))
+ if(layers.show.some((v,i)=>v!==initialLayers.show[i]))valuesList.push('layers='+layerCodes.filter((_,i)=>layers.show[i]).join(','))
  if(layers.levels.length===1)valuesList.push('level='+values[bases.indexOf(layers.levels[0])])
  if(layers.variant!=='actual')valuesList.push('vertical='+layers.variant)
+ if(!layers.spread)valuesList.push('spread=0')
  if(!layers.stretch)valuesList.push('z=1')
  if(flat)valuesList.push('view=2d')
  if(layers.spots)valuesList.push('spots=1')

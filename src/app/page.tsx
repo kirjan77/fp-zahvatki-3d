@@ -2,8 +2,8 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Link2,Box,Sun,Moon,Layers,Boxes,TableProperties,BookOpen,CalendarDays,Search,Plus,Minus,Maximize2,Minimize2,RotateCw,Scan,Hand,Play,Pause,ChevronDown,X,Settings2,FileText,Download,HelpCircle,ClipboardList,Check,ChartNoAxesCombined,Cloud,RefreshCw,Info,ChevronRight,View,SlidersHorizontal,Map as MapIcon,PanelRightOpen} from 'lucide-react'
 import {Book,Entry,initial,calc,canon,vol,fmt,names,short,palette,legend,sum,pct,label,Row} from '@/lib/data'
-import {LayerPanel,Levels,UprightDetail} from './Layers'
-import {readView,viewLink,initialLayers,filterStats,objectName,factName,byId,elev,bases,uprights,type Layers as LayerState} from '@/lib/model'
+import {amount,LayerPanel,Levels,UprightDetail} from './Layers'
+import {kinds,tints,groundTypes,readView,viewLink,initialLayers,filterStats,objectName,factName,byId,elev,bases,uprights,type Layers as LayerState} from '@/lib/model'
 import {Scene,type Viewer} from './Scene'
 import {Dialog,EntryForm,ZoneForm,Audit,Source,Config,Guide,type Popup} from './Forms'
 import {Overview,Detail} from './Panels'
@@ -23,6 +23,7 @@ export default function Page(){
  const version=useRef(-1),model=useRef<Viewer>(null),input=useRef<HTMLInputElement>(null),panel=useRef<HTMLElement>(null),working=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
  const s=calc(book),row=s.rows.find(z=>z.id===selected),key=canon(search),matches=s.rows.filter(z=>canon(z.alias).includes(key)||canon(z.id).includes(key)).sort((a,b)=>Number(canon(b.alias)===key)-Number(canon(a.alias)===key))
  const {shown,nz,nc,nw}=filterStats(layers),unit=byId.get(selected)
+ const ground=groundTypes.filter(i=>layers.show[i])
  const verticalMatches=key?uprights.filter(u=>canon(u.id)===key||canon(u.id).startsWith(key)&&key.length>1).slice(0,20):[]
  useEffect(()=>{
   const onHash=()=>{const v=readView();applyLayers(v.layers);setFlat(v.flat);setTab('model')}
@@ -95,14 +96,14 @@ export default function Page(){
  }
  function doPlay(){
   if(playing){play(false);return}
-  if(nz===0)setLayers({...layers,show:[true,true,layers.show[2],layers.show[3]]})
+  if(nz===0)setLayers({...layers,show:layers.show.map((v,i)=>i<2||v)})
   if(step<0||step===4)time(0)
   select('');setMode('month');highlight(-1);play(true)
  }
  const more=<div className="settingsStack">
   {[['Номера захваток',labels,setLabels],['Оси',axes,setAxes],['Даты бетонирования',dates,setDates]].map(([text,val,set])=><label key={String(text)} className="check"><input type="checkbox" checked={!!val} onChange={()=>{(set as typeof setAxes)(!val)}}/>{String(text)}</label>)}
   <label className="check"><input type="checkbox" checked={layers.stretch} onChange={()=>setLayers({...layers,stretch:!layers.stretch})}/>Увеличить высоту ×2,45</label>
-  <label className="check"><input type="checkbox" checked={layers.spots} onChange={()=>setLayers({...layers,spots:!layers.spots,show:nz?layers.show:[true,true,layers.show[2],layers.show[3]]})}/>Подписи отметок ФП</label>
+  <label className="check"><input type="checkbox" checked={layers.spots} onChange={()=>setLayers({...layers,spots:!layers.spots,show:nz?layers.show:layers.show.map((v,i)=>i<2||v)})}/>Подписи отметок ФП</label>
   <button className="textBtn" onClick={()=>open('source')}><FileText/>План и источники</button>
  </div>
  const toolbar=<div className="topTools">
@@ -113,7 +114,7 @@ export default function Page(){
   </div>
   <div className="layerWrap"><button aria-label="Слои модели" aria-expanded={options} className={'layerButton glass '+(options?'active':'')} onClick={()=>{showSearch(false);setOptions(!options)}}><Layers/>Слои<ChevronDown/></button>
   {options&&<div className="layerPop glass"><LayerPanel l={layers} set={applyLayers} close={()=>setOptions(false)} more={more} share={share} open={()=>open('guide')}/></div>}</div>
-  <div className="modes glass"><button className={mode==='month'?'active':''} onClick={()=>{stop();setMode('month')}}>По месяцам</button><button className={mode==='done'?'active':''} onClick={()=>{stop();setMode('done')}}>Готовность</button></div>
+  {!nz?<div className="modes glass modelModes">{(['actual','plan','both'] as const).map((variant,i)=><button key={variant} aria-pressed={layers.variant===variant} className={layers.variant===variant?'active':''} onClick={()=>applyLayers({...layers,variant})}>{['Факт','Проект','Вместе'][i]}</button>)}</div>:<div className="modes glass"><button className={mode==='month'?'active':''} onClick={()=>{stop();setMode('month')}}>По месяцам</button><button className={mode==='done'?'active':''} onClick={()=>{stop();setMode('done')}}>Готовность</button></div>}
  </div>
  const controls=<div className="camTools">
  <div className="glass"><Tool name="Увеличить" click={()=>model.current?.zoom(1.3)}><Plus/></Tool><Tool name="Уменьшить" click={()=>model.current?.zoom(1/1.3)}><Minus/></Tool></div>
@@ -121,7 +122,7 @@ export default function Page(){
  <div className="glass"><Tool name={night?'Светлый фон':'Тёмный фон'} on={night} click={()=>setNight(!night)}>{night?<Sun/>:<Moon/>}</Tool><Tool name={full?'Вернуть сводку':'Развернуть модель'} click={()=>{setFull(!full);select('');expanded(false)}}>{full?<Minimize2/>:<Maximize2/>}</Tool></div>
  </div>
  const timeline=<div className="timeline">
- {step>=0&&<div className="playRead glass"><b>{names[step]}</b><span>{step===0?'Старт по легенде':'Накопительно по плану'} · {vol(sum(legend.slice(0,step+1)))}</span><Tool name="Завершить показ" click={stop}><X/></Tool></div>}
+ {step>=0&&<div className="playRead glass"><b>{names[step]}</b><span>{step===0?'Старт по легенде':'Накопительно по проекту'} · {vol(sum(legend.slice(0,step+1)))}</span><Tool name="Завершить показ" click={stop}><X/></Tool></div>}
  {mode==='month'?<div className="timeBox glass">
  <button className="play" title={playing?'Пауза':'Воспроизвести план по месяцам'} aria-label={playing?'Пауза':'Воспроизвести план по месяцам'} onClick={doPlay}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>
  <button className={'timeAll '+(step===-1&&mark===-1?'active':'')} onClick={()=>setMark(-1)}>Все</button>
@@ -132,7 +133,7 @@ export default function Page(){
  </div>
  return <main className={(full?'expanded ':'')+(night?'night':'')}>
  <header>
- <div className="brand"><img src={import.meta.env.BASE_URL+'favicon.svg'} width="38" height="40" alt=""/><div><h1>НЦ «Россия»</h1><p>Подземная часть · 21.12.2026</p></div></div>
+ <div className="brand"><img src={import.meta.env.BASE_URL+'favicon.svg'} width="38" height="40" alt=""/><div><h1>НЦ «Россия»</h1><p>Подземная часть · 21–24.12.2026</p></div></div>
  <nav>{tabList.map(([v,t,Icon])=><button key={v} className={tab===v?'active':''} onClick={()=>change(v)}><Icon/>{t}</button>)}</nav>
  <div className="headerTools">
  <Tool name="Как читать модель" click={()=>open('guide')}><HelpCircle/></Tool>
@@ -148,12 +149,14 @@ export default function Page(){
  <Scene ref={model} rows={s.rows} selected={selected} mode={mode} mark={mark} step={step} flat={flat} labels={labels} axes={axes} dates={dates} layers={layers} items={shown} night={night} pan={pan} onPick={choose}/>
  </div>
  {controls}
- {!shown.length&&<div className="emptyStage glass"><Layers/><b>Нет видимых конструкций</b><span>Измените отметку или состав слоёв.</span><button className="primary" onClick={()=>applyLayers(initialLayers)}>Показать всё</button></div>}
- <div className="stageCaption"><button onClick={()=>open('guide')}><Info/>Схема {flat?'2D':layers.stretch?'3D · Z ×2,45':'3D · Z ×1'}</button>
- <span className={layers.levels.length!==3||layers.variant!=='actual'?'currentFilter':''}>{layers.levels.length===3?'Все отметки':elev(layers.levels[0])+' м'} · {layers.variant==='actual'?'Факт 21.12':layers.variant==='plan'?'По плану':'План и факт'}</span></div>
- {nz>0?timeline:<div className="timeline"><div className="onlyLegend glass">{nc>0&&<b><i className="swatch" style={{background:'#ec623f'}}/>Опоры · {nc}</b>}{nw>0&&<b><i className="swatch" style={{background:'#0087ba'}}/>Участки стен · {nw}</b>}<button className="textBtn" onClick={()=>applyLayers(initialLayers)}>Все слои</button></div></div>}
+ {!shown.length&&<div className="emptyStage glass"><Layers/><b>Нет видимых конструкций</b><span>Измените отметку или состав слоёв.</span><button className="primary" onClick={()=>applyLayers(initialLayers)}>Вернуть исходный вид</button></div>}
+ <div className="stageCaption"><button onClick={()=>open('guide')}><Info/>Схема {flat?'2D':ground.length&&layers.spread?'3D · Раздвижка':layers.stretch?'3D · Z ×2,45':'3D · Z ×1'}</button>
+ <span className={ground.length||layers.levels.length!==3||layers.variant!=='actual'?'currentFilter':''}>{layers.levels.length===3?'Все отметки':elev(layers.levels[0])+' м'} · {layers.variant==='plan'?'Проект':layers.show[5]?'ГИ без карты факта':layers.variant==='actual'?'Факт 21.12':'Проект и факт'}</span></div>
+  {nz>0?timeline:ground.length?<div className="timeline"><div className="onlyLegend glass groundLegend">
+ {ground.map(i=><button key={i} onClick={()=>applyLayers({...layers,show:layers.show.map((_,k)=>i===k)})}><b><i className="swatch" style={{background:i===5&&layers.variant!=='plan'?'#a3b2cc':tints[i]}}/>{i===5?'ГИ под ФП':kinds[i]}</b><span>{layers.variant==='plan'?'Проект':amount(i)}</span></button>)}
+ <button className="textBtn" onClick={()=>applyLayers(initialLayers)}>К ФП</button></div></div>:<div className="timeline"><div className="onlyLegend glass">{nc>0&&<b><i className="swatch" style={{background:'#ec623f'}}/>Опоры · {nc}</b>}{nw>0&&<b><i className="swatch" style={{background:'#0087ba'}}/>Участки стен · {nw}</b>}<button className="textBtn" onClick={()=>applyLayers(initialLayers)}>К ФП</button></div></div>}
  </section>
- {!full&&<><button className="mobileToggle" onClick={()=>expanded(!mobile)}><span>{row?label(row.alias):unit?objectName(unit):'Слои и сводка'}<b>{unit?elev(unit.l)+' · '+factName(unit):row?(row.plan?vol(row.fact)+' · '+pct(row.fraction):'Сверить объём'):nz+' захв. · '+nc+' опор · '+nw+' уч. стен'}</b></span><ChevronDown/></button>
+ {!full&&<><button className="mobileToggle" onClick={()=>expanded(!mobile)}><span>{row?label(row.alias):unit?objectName(unit):ground.length?'Основание · факт по объекту':'Слои и сводка'}<b>{unit?elev(unit.l)+' · '+factName(unit):row?(row.plan?vol(row.fact)+' · '+pct(row.fraction):'Сверить объём'):ground.length?(ground.length===1?kinds[ground[0]]+' · '+amount(ground[0]):'Открыть слои и объёмы'):nz+' захв. · '+nc+' опор · '+nw+' уч. стен'}</b></span><ChevronDown/></button>
  <aside ref={panel} className={row||unit?'detail':''}>
  {unit?<UprightDetail u={unit} close={()=>choose('')} go={id=>choose(id,true)} locate={()=>{model.current?.locate(unit.id);expanded(false)}} source={()=>open('source')}/>:row?<Detail z={row} b={book} close={()=>choose('')} open={open} locate={()=>{model.current?.locate(row.id);expanded(false)}} edit={edit} showLog={()=>{change('log');setFilter({...emptyFilter,q:row.alias,exact:row.id})}}/>:<><LayerPanel l={layers} set={applyLayers} share={share} open={()=>open('guide')}/><Overview s={s} b={book} mark={mark} mode={mode} highlight={v=>{setMark(v);expanded(false)}} open={open} view={group=>{change('book');setFilter({...emptyFilter,group})}}/></>}
  </aside></>}

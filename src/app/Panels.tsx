@@ -50,13 +50,13 @@ export function Detail({z,b,close,open,locate,edit,showLog}:{z:Row,b:Book,close:
  return <>
  <div className="panelPart detailTop"><div className="split"><h2>{label(z.alias)}</h2><button className="icon" title="К сводке" onClick={close}><X/></button></div>
  <div className="row"><span className="chip"><i className="swatch" style={{background:palette[z.m]}}/>{names[z.m]}</span><button className="textBtn" onClick={()=>open('edit')}><Pencil/>Изменить</button></div>
- <div className="overview"><Ring n={z.fraction}/><div><div className="muted">{z.plan?statusNames[z.status]:'Объём не задан'}</div><div className="major">{!z.plan&&!z.fact?'—':fmt(z.fact)} <small>м³</small></div><div className="fine">{z.plan?'из '+vol(z.plan)+' по плану':'Уточните план захватки'}</div></div></div>
+ <div className="overview"><Ring n={z.fraction}/><div><div className="muted">{z.plan?statusNames[z.status]:'Объём не задан'}</div><div className="major">{!z.plan&&!z.fact?'—':fmt(z.fact)} <small>м³</small></div><div className="fine">{z.plan?'из '+vol(z.plan)+' по проекту':'Уточните план захватки'}</div></div></div>
  <div className="stats"><div><span>По листу</span><strong>{!z.plan&&!z.opening?'—':vol(z.opening)}</strong></div><div><span>В журнале</span><strong className="blue">{vol(z.inc)}</strong></div><div><span>Остаток</span><strong className={z.status===3?'red':''}>{vol(z.balance)}</strong></div></div>
  <button className="primary full" onClick={()=>open('add')}><Plus/>Внести объём</button>
  </div>
  <div className="panelPart stack"><h3>Данные захватки</h3>
  <div className="brief"><div className="split"><span>Отметки, м</span><b>{levelList(z)}</b></div><div className="split"><span>Код в модели</span><b>{z.id}</b></div><div className="split"><span>Ближайшие оси</span><b>{z.axes}</b></div><div className="split"><span>Объём по подписи</span><b>{vol(z.v)}</b></div>{z.labelMonth>0&&<div className="split"><span>Месяц по подписи</span><b>{months[z.labelMonth]} 2026</b></div>}</div>
- {milestones[z.id]&&<div className="milestoneSummary"><b>По плану {milestones[z.id].date}</b><small>{planSource}. Дата на плане не подтверждает выполнение или приёмку.</small>{milestones[z.id].note&&<small>{milestones[z.id].note}</small>}</div>}
+ {milestones[z.id]&&<div className="milestoneSummary"><b>Проект · {milestones[z.id].date}</b><small>{planSource}. Дата на плане не подтверждает выполнение или приёмку.</small>{milestones[z.id].note&&<small>{milestones[z.id].note}</small>}</div>}
  {z.parts.length>1&&<p className="fine">Контур проходит через две отметки. Объём указан для всей захватки.</p>}
  {spotElevations(z.id).length>0&&<p className="fine"><b>Высотные подписи внутри контура, м</b><br/>{spotElevations(z.id).join(' · ')}<br/>Включают локальные понижения. Принадлежность проверяйте по разрезам.</p>}
  <p className="fine">Метки колонн на 21.12 · {uprights.filter(u=>u.type===2&&!!u.f&&u.z.includes(z.id)).length}. Участки стен · {uprights.filter(u=>u.type===3&&!!u.f&&u.z.includes(z.id)).length}.</p>

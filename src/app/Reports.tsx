@@ -87,7 +87,7 @@ export function Export({b,f,save,busy,onPrint}:{b:Book,f:Filter,save:Save,busy:b
  <div className="row"><button className="secondary" onClick={()=>download('ФП_'+today()+'.json',new Blob([JSON.stringify({format:'fp-211226',book:b})],{type:'application/json'}))}><Database/>Скачать JSON</button>
  <label className="secondary file"><Upload/>Загрузить<input type="file" accept=".json,application/json" hidden onChange={async e=>{
  const file=e.target.files?.[0];if(!file)return
- try{if(file.size>2000000)throw Error();const v=JSON.parse(await file.text());if(v.format!=='fp-211226'||!Array.isArray(v.book.entries))throw Error();checkBook(v.book);calc(v.book);imp(v.book);err('')}catch{err('Нужна корректная копия журнала по плану 21.12.2026. Старые границы и объёмы требуют сверки.');imp(undefined)}
+ try{if(file.size>2000000)throw Error();const v=JSON.parse(await file.text());if(v.format!=='fp-211226'||!Array.isArray(v.book.entries))throw Error();checkBook(v.book);calc(v.book);imp(v.book);err('')}catch{err('Нужна корректная копия журнала для схемы от 21.12.2026. Старые границы и объёмы требуют сверки.');imp(undefined)}
  }}/></label></div>
  {error&&<Warn>{error}</Warn>}{imported&&<><Warn>Заменить текущий журнал и настройки данными из копии? В ней {imported.entries.length} зап. Объём с учётом старта {vol(calc(imported).fact)}.</Warn><button className="danger" disabled={busy} onClick={()=>save(imported,'Резервная копия восстановлена')}>Подтвердить замену</button></>}
  </div>
